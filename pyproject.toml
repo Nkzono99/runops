@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "runops"
-version = "2.10.0"
+version = "2.11.0"
 description = "Run ledger and job submission for HPC simulation projects"
 readme = "README.md"
 license = "Apache-2.0"
