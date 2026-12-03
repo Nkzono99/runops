@@ -31,6 +31,18 @@ runo init
 > MPIEMSES3D で平板シースを計算したい。cookbook の例を元に case を作って。
 > gr20001a に 800 並列、120 時間で。
 
+## GRAND で投入する
+
+`runo init --site grand` で PBS Professional 用の project を作れます。GRAND の
+ログインノードでは `--site` を省略しても検出します。MPI の solver は既定の
+`mpiexec` を使い、直列の solver は `[launchers.serial]` に `kind = "none"` を
+設定して case の `launcher = "serial"` で選べます。
+
+`[job].partition` に queue、`[job].group` または `[site].pbs_group` に課金 group を
+設定します。コンパイラと MPI の module は solver に合わせ、`runo doctor` で
+adapter、実行ファイル、PBS コマンドを確認します。`runo submit`、`runo sync`、
+`runo cancel` はそれぞれ `qsub`、`qstat -xf`、`qdel` を使います。
+
 ## 2. case と run の分け方
 
 runops が扱う名詞は case、run、sweep の 3 つです。
@@ -134,13 +146,13 @@ walltime は、同じ case・同じ資源で終わった run の実時間を元�
 
 | コマンド | 内容 |
 |---|---|
-| `runo sync` | 投入済み・実行中の run の状態を Slurm から更新する |
+| `runo sync` | 投入済み・実行中の run の状態を scheduler から更新する |
 | `runo list` | 実行中、作成済み、直近 30 日、pin した run を表示する |
-| `runo status RUN` | 1 つの run の状態（Slurm には問い合わせない） |
+| `runo status RUN` | 1 つの run の状態（台帳から表示） |
 | `runo log RUN --err` | 最新 job の stderr の末尾 |
 
-`runo sync` は、active な run が何件あっても `squeue` と `sacct` を 1 回ずつしか呼びません。
-エージェントには `squeue` を直接叩かせず、`runo sync` を使わせてください。
+`runo sync` は対象をまとめて問い合わせます。Slurm は `squeue` と `sacct` を最大 1 回ずつ、
+PBS は `qstat -xf` を 1 回呼びます。
 
 adapter が進捗に対応していれば（BEACH の batch、MPIEMSES3D の step）、`sync` のたびに時刻付きの
 観測を残し、`runo list` / `status` に `62% 0.198 s/batch eta 3.1h` のように進み具合、直近 10 分の
@@ -159,9 +171,9 @@ adapter が進捗に対応していれば（BEACH の batch、MPIEMSES3D の ste
 run の状態は `created → submitted → running → completed | failed | cancelled` と進みます。
 `sync` は次の順で終わった run の状態を決めます。
 
-1. Slurm が状態を返す job はその状態に従う。Slurm が `COMPLETED` でも、adapter が出力を見て
+1. scheduler が状態を返す job はその状態に従う。正常終了でも、adapter が出力を見て
    失敗と判断すれば `failed` にする。
-2. Slurm の記録から消えた job は、job.sh が終了時に書く `submit/exit.<job_id>` を見る。
+2. scheduler の記録から消えた job は、job.sh が終了時に書く `submit/exit.<job_id>` を見る。
    exit code が 0 なら adapter の判定、0 以外なら `failed`。`module load` や `pre_commands` などの
    準備が失敗した job は program を起動せずに終わり、`failed` になる。
 3. その記録も無ければ adapter の判定に従い、判定できなければ `failed`。

@@ -15,10 +15,10 @@ from runops.manifest import ACTIVE_STATES, MANIFEST_FILE, Manifest, RunState
 from runops.ops.analysis import group_analysis_dirs, log_directories, old_log_pairs, plain_path
 from runops.ops.common import inside, resolve_dest, run_sim_context
 from runops.ops.submit import write_job_for
-from runops.ops.sync import sync_run
+from runops.ops.sync import query_active_jobs, sync_run
 from runops.project import ARCHIVE_DIR, Project
 from runops.runtime import source_state
-from runops.slurm import CommandRunner, JobState, default_runner, query_many
+from runops.slurm import CommandRunner, JobState
 from runops.util import move_noreplace, now_iso, parse_iso
 
 KINDS = (
@@ -54,7 +54,7 @@ def find_candidates(
     failed_after: timedelta | None = None,
     archive_after: timedelta | None = None,
     now: datetime | None = None,
-    runner: CommandRunner = default_runner,
+    runner: CommandRunner | None = None,
     check_slurm: bool = True,
 ) -> list[Candidate]:
     now = now or datetime.now().astimezone()
@@ -69,12 +69,10 @@ def find_candidates(
     referenced: set[str] = _current_builds(project)
     archived_users: dict[str, int] = {}
     runs = list(project.iter_runs())
-    known: dict[str, JobState | None] = {}
+    known: dict[tuple[str, str], JobState | None] = {}
     if check_slurm:
         try:
-            known = query_many(
-                [m.job_id for m in runs if m.status in ACTIVE_STATES and m.job_id], runner=runner
-            )
+            known = query_active_jobs(runs, runner=runner)
         except RunopsError:
             check_slurm = False
     for m in runs:
@@ -116,8 +114,14 @@ def find_candidates(
             )
         elif m.status == RunState.COMPLETED and not m.pinned and age > archive_after:
             out.append(Candidate("old-completed", m.id, rel, f"completed, {age.days}d old"))
-        elif m.status in ACTIVE_STATES and check_slurm and m.job_id and known.get(m.job_id) is None:
-            out.append(Candidate("orphan-job", m.id, rel, f"job {m.job_id} unknown to Slurm"))
+        elif (
+            m.status in ACTIVE_STATES
+            and check_slurm
+            and m.job_id
+            and known.get((m.scheduler, m.job_id)) is None
+        ):
+            scheduler = "PBS" if m.scheduler == "pbs" else "Slurm"
+            out.append(Candidate("orphan-job", m.id, rel, f"job {m.job_id} unknown to {scheduler}"))
     if project.build_dir.is_dir():
         for build in sorted(project.build_dir.iterdir()):
             if build.is_dir() and not build.name.startswith(".") and build.name not in referenced:
@@ -173,7 +177,7 @@ def apply_candidates(
     project: Project,
     candidates: list[Candidate],
     *,
-    runner: CommandRunner = default_runner,
+    runner: CommandRunner | None = None,
 ) -> TidyReport:
     report = TidyReport(candidates=list(candidates))
     for c in candidates:

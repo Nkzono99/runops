@@ -1,9 +1,9 @@
 """job.sh generation (SPEC §5, §6.1).
 
 The script ``cd``s to the run directory; the program command from the
-adapter is relative to it.  Slurm stdout/stderr go to ``work/``.  On exit
+adapter is relative to it.  Scheduler stdout/stderr go to ``work/``.  On exit
 the script writes ``submit/exit.<job_id>`` (exit code, start/end time) so
-``sync`` can settle the run without Slurm accounting.
+``sync`` can settle the run without scheduler accounting.
 
 Setup (``module load``, ``export``, ``cd``, venv, ``setup_commands``,
 ``pre_commands``, the adapter prelude) runs under ``set -e``: the first failing
@@ -44,6 +44,87 @@ def render_job_script(
     walltime = str(job.get("walltime", ""))
     if walltime_hours(walltime) is None:
         raise UsageError(f"{run_id}: [job].walltime must be [D-]H:MM:SS, got {walltime!r}")
+    pbs = site.scheduler == "pbs"
+    if pbs:
+        if launcher.kind == "srun" or launcher.use_slurm_ntasks:
+            raise UsageError("PBS requires a launcher without Slurm options")
+        nodes, ranks, threads = pbs_task_layout(job)
+        lines = _pbs_header(site, job, walltime, run_id, nodes, ranks, threads)
+        launch_job = {**job, "ntasks": nodes * ranks}
+    else:
+        lines = _slurm_header(site, job, walltime, run_id, run_dir / "work")
+        launch_job = job
+    job_id_var = "PBS_JOBID" if pbs else "SLURM_JOB_ID"
+    lines.append("")
+    lines.append("set -o pipefail")
+    # Absolute, so a failed `cd` still leaves the record in the run directory.
+    record_dir = shlex.quote(str(run_dir / EXIT_RECORD_DIR))
+    lines.append(f"runops_exit_record={record_dir}/exit.${{{job_id_var}:-local}}")
+    lines.append("runops_record() {")
+    lines.append(
+        '    printf \'exit_code = %s\\nstarted_at = "%s"\\nfinished_at = "%s"\\n'
+        'hostname = "%s"\\nstage = "%s"\\n\' '
+        '"$1" "${runops_start}" "$(date -Is)" "$(hostname)" "$2" > "${runops_exit_record}"'
+    )
+    lines.append("}")
+    lines.append("runops_setup_failed() {")
+    lines.append("    local rc=$?")
+    lines.append('    echo "runops: setup failed exit=${rc}; program not started" >&2')
+    lines.append('    runops_record "${rc}" setup')
+    lines.append("}")
+    lines.append("runops_start=$(date -Is)")
+    lines.append("trap runops_setup_failed EXIT")
+    lines.append("set -e")
+    if pbs:
+        # Keep the full job id in log names for retry lookup and adapter hooks.
+        work = shlex.quote(str(run_dir / "work"))
+        if not site.stdout:
+            lines.append(f'exec > {work}/stdout."${{PBS_JOBID:-local}}".log')
+        if not site.stderr:
+            lines.append(f'exec 2> {work}/stderr."${{PBS_JOBID:-local}}".log')
+        lines.append(f'export OMP_NUM_THREADS="${{OMP_NUM_THREADS:-{threads}}}"')
+
+    modules: list[str] = []
+    for module in [
+        *site.modules,
+        *launcher.modules,
+        *sim.modules,
+        *_list(job.get("modules")),
+    ]:
+        if module not in modules:
+            modules.append(module)
+    if modules:
+        if site.purge_modules:
+            lines.append("module purge")
+        lines.append("module load " + " ".join(shlex.quote(m) for m in modules))
+
+    env = {**site.env, **{str(k): str(v) for k, v in sim.raw.get("env", {}).items()}}
+    for key, value in sorted(env.items()):
+        if not _ENV_RE.match(key):
+            raise UsageError(f"invalid environment variable name {key!r}")
+        lines.append(f"export {key}={shlex.quote(value)}")
+
+    lines.append(f"cd {shlex.quote(str(run_dir))}")
+    if venv_activate is not None:
+        lines.append(f"source {shlex.quote(str(venv_activate))}")
+    setup = [*site.setup_commands, *_list(job.get("pre_commands")), *(prelude or [])]
+    lines.extend(setup)
+    lines.append("set +e")
+    lines.append("trap - EXIT")
+    lines.append("runops_start=$(date -Is)")
+    lines.append('echo "runops: start ${runops_start} on $(hostname)"')
+    lines.append(exec_line(launcher, program, launch_job))
+    lines.append("status=$?")
+    lines.extend(_list(job.get("post_commands")))
+    lines.append('echo "runops: end $(date -Is) exit=${status}"')
+    lines.append('runops_record "${status}" run')
+    lines.append("exit ${status}")
+    return "\n".join(lines) + "\n"
+
+
+def _slurm_header(
+    site: SiteConfig, job: dict[str, Any], walltime: str, run_id: str, work: Path
+) -> list[str]:
     lines = ["#!/bin/bash"]
     if job.get("partition"):
         lines.append(f"#SBATCH -p {job['partition']}")
@@ -70,67 +151,77 @@ def render_job_script(
             if job.get(key):
                 lines.append(f"#SBATCH {flag}={job[key]}")
     lines.append(f"#SBATCH -t {walltime}")
-    work = run_dir / "work"
     lines.append(f"#SBATCH -o {site.stdout or work / '%j.out'}")
     lines.append(f"#SBATCH -e {site.stderr or work / '%j.err'}")
     lines.append(f"#SBATCH -J {job.get('job_name') or run_id}")
     for directive in [*site.extra_sbatch, *_list(job.get("extra_sbatch"))]:
         lines.append(f"#SBATCH {directive}")
-    lines.append("")
-    lines.append("set -o pipefail")
-    # Absolute, so a failed `cd` still leaves the record in the run directory.
-    record_dir = shlex.quote(str(run_dir / EXIT_RECORD_DIR))
-    lines.append(f"runops_exit_record={record_dir}/exit.${{SLURM_JOB_ID:-local}}")
-    lines.append("runops_record() {")
-    lines.append(
-        '    printf \'exit_code = %s\\nstarted_at = "%s"\\nfinished_at = "%s"\\n'
-        'hostname = "%s"\\nstage = "%s"\\n\' '
-        '"$1" "${runops_start}" "$(date -Is)" "$(hostname)" "$2" > "${runops_exit_record}"'
+    return lines
+
+
+def _positive_int(name: str, value: object) -> int:
+    if not str(value).isdecimal() or int(str(value)) < 1:
+        raise UsageError(f"[job].{name} must be a positive integer")
+    return int(str(value))
+
+
+def pbs_task_layout(job: dict[str, Any]) -> tuple[int, int, int]:
+    """PBS nodes, MPI processes per node and OpenMP threads per process."""
+    nodes = _positive_int("nodes", job.get("nodes", 1))
+    total = job.get("ntasks", job.get("processes"))
+    if total is None:
+        ranks = _positive_int("mpiprocs", job.get("mpiprocs", 1))
+    else:
+        ntasks = _positive_int("ntasks", total)
+        ranks = _positive_int("mpiprocs", job["mpiprocs"]) if "mpiprocs" in job else ntasks // nodes
+        if ntasks != nodes * ranks:
+            raise UsageError("PBS requires ntasks = nodes * mpiprocs")
+    threads = _positive_int(
+        "ompthreads", job.get("ompthreads", job.get("cpus_per_task", job.get("threads", 1)))
     )
-    lines.append("}")
-    lines.append("runops_setup_failed() {")
-    lines.append("    local rc=$?")
-    lines.append('    echo "runops: setup failed exit=${rc}; program not started" >&2')
-    lines.append('    runops_record "${rc}" setup')
-    lines.append("}")
-    lines.append("runops_start=$(date -Is)")
-    lines.append("trap runops_setup_failed EXIT")
-    lines.append("set -e")
+    return nodes, ranks, threads
 
-    modules: list[str] = []
-    for module in [
-        *site.modules,
-        *launcher.modules,
-        *sim.modules,
-        *_list(job.get("modules")),
-    ]:
-        if module not in modules:
-            modules.append(module)
-    if modules:
-        lines.append("module load " + " ".join(shlex.quote(m) for m in modules))
 
-    env = {**site.env, **{str(k): str(v) for k, v in sim.raw.get("env", {}).items()}}
-    for key, value in sorted(env.items()):
-        if not _ENV_RE.match(key):
-            raise UsageError(f"invalid environment variable name {key!r}")
-        lines.append(f"export {key}={shlex.quote(value)}")
-
-    lines.append(f"cd {shlex.quote(str(run_dir))}")
-    if venv_activate is not None:
-        lines.append(f"source {shlex.quote(str(venv_activate))}")
-    setup = [*site.setup_commands, *_list(job.get("pre_commands")), *(prelude or [])]
-    lines.extend(setup)
-    lines.append("set +e")
-    lines.append("trap - EXIT")
-    lines.append("runops_start=$(date -Is)")
-    lines.append('echo "runops: start ${runops_start} on $(hostname)"')
-    lines.append(exec_line(launcher, program, job))
-    lines.append("status=$?")
-    lines.extend(_list(job.get("post_commands")))
-    lines.append('echo "runops: end $(date -Is) exit=${status}"')
-    lines.append('runops_record "${status}" run')
-    lines.append("exit ${status}")
-    return "\n".join(lines) + "\n"
+def _pbs_header(
+    site: SiteConfig,
+    job: dict[str, Any],
+    walltime: str,
+    run_id: str,
+    nodes: int,
+    ranks: int,
+    threads: int,
+) -> list[str]:
+    if job.get("qos"):
+        raise UsageError("[job].qos is only supported by Slurm")
+    if job.get("gpus"):
+        if "sockets" in job:
+            raise UsageError("PBS accepts either [job].sockets or [job].gpus")
+        allocation = f"ngpus={_positive_int('gpus', job['gpus'])}"
+    else:
+        allocation = f"nsockets={_positive_int('sockets', job.get('sockets', 1))}"
+    select = f"{nodes}:{allocation}:mpiprocs={ranks}:ompthreads={threads}"
+    if job.get("memory"):
+        select += f":mem={job['memory']}"
+    day, sep, clock = walltime.strip().partition("-")
+    hours, minutes, seconds = (clock if sep else day).split(":")
+    walltime = f"{int(hours) + (int(day) * 24 if sep else 0):02}:{minutes}:{seconds}"
+    directives = [
+        f"-N {job.get('job_name') or run_id}",
+        f"-l select={select}",
+        f"-l walltime={walltime}",
+    ]
+    for flag, value in (
+        ("-q ", job.get("partition")),
+        ("-W group_list=", job.get("group") or site.pbs_group),
+        ("-o ", site.stdout),
+        ("-e ", site.stderr),
+    ):
+        if value:
+            directives.append(f"{flag}{value}")
+    directives.extend([*site.extra_pbs, *_list(job.get("extra_pbs"))])
+    if any("\n" in directive or "\r" in directive for directive in directives):
+        raise UsageError("PBS directives must fit on a single line")
+    return ["#!/bin/bash -l", *(f"#PBS {directive}" for directive in directives)]
 
 
 def exit_record_path(run_dir: Path, job_id: str) -> Path:

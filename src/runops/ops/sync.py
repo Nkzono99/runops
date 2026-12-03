@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from runops import pbs, slurm
 from runops.errors import RunopsError, UsageError
 from runops.jobgen import exit_record_path
 from runops.manifest import ACTIVE_STATES, Manifest, RunState
 from runops.ops.common import run_sim_context
 from runops.ops.progress import record_progress
 from runops.project import Project
-from runops.slurm import CommandRunner, JobState, default_runner, query, query_many
+from runops.slurm import CommandRunner, JobState
 from runops.util import format_duration, load_toml, now_iso, parse_duration, parse_iso, tomllib
 
 
@@ -24,17 +26,35 @@ class SyncResult:
     after: str
     slurm_state: str
     message: str = ""
+    pbs_state: str = ""
 
 
 def sync_run(
     project: Project,
     manifest: Manifest,
     *,
-    runner: CommandRunner = default_runner,
+    runner: CommandRunner | None = None,
 ) -> SyncResult:
-    if manifest.status not in ACTIVE_STATES or not manifest.job_id:
-        return _apply_state(project, manifest, None)
-    return _apply_state(project, manifest, query(manifest.job_id, runner=runner))
+    states = query_active_jobs([manifest], runner=runner)
+    return _apply_state(project, manifest, states.get((manifest.scheduler, manifest.job_id)))
+
+
+def query_active_jobs(
+    manifests: list[Manifest], *, runner: CommandRunner | None
+) -> dict[tuple[str, str], JobState | None]:
+    """Query active attempts using the scheduler recorded on each run."""
+    ids: dict[str, list[str]] = {}
+    for manifest in manifests:
+        if manifest.status in ACTIVE_STATES and manifest.job_id:
+            ids.setdefault(manifest.scheduler, []).append(manifest.job_id)
+    states: dict[tuple[str, str], JobState | None] = {}
+    for scheduler, job_ids in ids.items():
+        if scheduler == "pbs":
+            found = pbs.query_many(job_ids, runner=runner)
+        else:
+            found = slurm.query_many(job_ids, runner=runner or slurm.default_runner)
+        states.update({(scheduler, job_id): state for job_id, state in found.items()})
+    return states
 
 
 def _apply_state(project: Project, manifest: Manifest, job: JobState | None) -> SyncResult:
@@ -45,17 +65,18 @@ def _apply_state(project: Project, manifest: Manifest, job: JobState | None) -> 
     """
     with project.run_lock():
         queried = manifest.job_id
+        scheduler = manifest.scheduler
         manifest.reload()
-        if manifest.job_id != queried:
+        if manifest.job_id != queried or manifest.scheduler != scheduler:
             status = manifest.status.value
             return SyncResult(manifest.id, status, status, "", "job changed while syncing")
         return _settle(project, manifest, job)
 
 
 def _settle(project: Project, manifest: Manifest, job: JobState | None) -> SyncResult:
-    """Settle *manifest* from the Slurm state *job* (``None`` = unknown to Slurm).
+    """Settle *manifest* from the scheduler state (*job*).
 
-    Precedence for a job Slurm no longer reports: the exit record job.sh wrote
+    Precedence for a job the scheduler no longer reports: the exit record job.sh wrote
     (``submit/exit.<job_id>``), then the adapter's ``detect_status``, then failed.
     """
     before = manifest.status
@@ -63,37 +84,53 @@ def _settle(project: Project, manifest: Manifest, job: JobState | None) -> SyncR
         return SyncResult(manifest.id, before.value, before.value, "", "not active")
     if not manifest.job_id:
         return SyncResult(manifest.id, before.value, before.value, "", "no job id")
+    scheduler = manifest.scheduler
+    is_pbs = scheduler == "pbs"
+    scheduler_label = "PBS" if is_pbs else "Slurm"
+    history = "qstat" if is_pbs else "squeue/sacct"
+    state_key = f"last_{scheduler}_state"
     record = read_exit_record(manifest.run_dir, manifest.job_id)
+    if (
+        is_pbs
+        and job is not None
+        and job.slurm_state in {"F", "C"}
+        and job.state is None
+        and record is not None
+    ):
+        exit_code = record["exit_code"]
+        state = RunState.COMPLETED if exit_code == 0 else RunState.FAILED
+        job = JobState(state, job.slurm_state, str(exit_code), job.elapsed)
     message = ""
     _keep_pending_reason(manifest, job)
     if job is None:
-        slurm_state = "UNKNOWN"
+        raw_state = "UNKNOWN"
         if record is None:
             new_state = _adapter_verdict(project, manifest, RunState.COMPLETED, orphan=True)
-            message = "job not found in squeue/sacct; state decided from outputs"
+            message = f"job not found in {history}; state decided from outputs"
         elif record["exit_code"] == 0:
             new_state = _adapter_verdict(project, manifest, RunState.COMPLETED)
-            message = "job not found in squeue/sacct; state from exit record"
+            message = f"job not found in {history}; state from exit record"
         else:
             new_state = RunState.FAILED
-            message = f"job not found in squeue/sacct; exit record says exit={record['exit_code']}"
+            message = f"job not found in {history}; exit record says exit={record['exit_code']}"
     elif job.state is None:
-        manifest.job["last_slurm_state"] = job.slurm_state
+        manifest.job[state_key] = job.slurm_state
         manifest.save()
         return SyncResult(
             manifest.id,
             before.value,
             before.value,
-            job.slurm_state,
-            f"unrecognized Slurm state {job.slurm_state!r}; left {before.value}",
+            "" if is_pbs else job.slurm_state,
+            f"unrecognized {scheduler_label} state {job.slurm_state!r}; left {before.value}",
+            job.slurm_state if is_pbs else "",
         )
     else:
-        slurm_state = job.slurm_state
+        raw_state = job.slurm_state
         new_state = job.state
         if new_state == RunState.COMPLETED:
             new_state = _adapter_verdict(project, manifest, RunState.COMPLETED)
             if new_state == RunState.FAILED:
-                message = "Slurm COMPLETED but adapter reports failure"
+                message = f"{scheduler_label} {raw_state} but adapter reports failure"
         if job.exit_code:
             manifest.job["exit_code"] = job.exit_code
     if record is not None and record["stage"] == "setup":
@@ -104,9 +141,9 @@ def _settle(project: Project, manifest: Manifest, job: JobState | None) -> SyncR
         if attempts:
             attempts[-1]["exit_code"] = record["exit_code"]
             attempts[-1]["started_at"] = record["started_at"]
-    manifest.job["last_slurm_state"] = slurm_state
+    manifest.job[state_key] = raw_state
     if attempts:
-        attempts[-1]["slurm_state"] = slurm_state
+        attempts[-1][f"{scheduler}_state"] = raw_state
     if new_state not in ACTIVE_STATES:
         now = (record or {}).get("finished_at") or now_iso()
         manifest.job["finished_at"] = now
@@ -123,7 +160,14 @@ def _settle(project: Project, manifest: Manifest, job: JobState | None) -> SyncR
         record_progress(project, manifest, at=datetime.now().astimezone())
     manifest.set_status(new_state)
     manifest.save()
-    return SyncResult(manifest.id, before.value, new_state.value, slurm_state, message)
+    return SyncResult(
+        manifest.id,
+        before.value,
+        new_state.value,
+        "" if is_pbs else raw_state,
+        message,
+        raw_state if is_pbs else "",
+    )
 
 
 def _keep_pending_reason(manifest: Manifest, job: JobState | None) -> None:
@@ -183,18 +227,15 @@ def sync_all(
     project: Project,
     manifests: list[Manifest] | None = None,
     *,
-    runner: CommandRunner = default_runner,
+    runner: CommandRunner | None = None,
 ) -> list[SyncResult]:
     targets = (
         manifests
         if manifests is not None
         else [m for m in project.iter_runs() if m.status in ACTIVE_STATES]
     )
-    # One squeue + one sacct for every run, however many are active.
-    states = query_many(
-        [m.job_id for m in targets if m.status in ACTIVE_STATES and m.job_id], runner=runner
-    )
-    return [_apply_state(project, m, states.get(m.job_id)) for m in targets]
+    states = query_active_jobs(targets, runner=runner)
+    return [_apply_state(project, m, states.get((m.scheduler, m.job_id))) for m in targets]
 
 
 def log_paths(manifest: Manifest) -> tuple[Path | None, Path | None]:
@@ -204,12 +245,24 @@ def log_paths(manifest: Manifest) -> tuple[Path | None, Path | None]:
         return None, None
     job_id = manifest.job_id
     files = [p for p in work.iterdir() if p.is_file()]
-    if job_id:
-        tagged = [p for p in files if job_id in p.name]
-        if tagged:
-            files = tagged
-    out = [p for p in files if _is_stdout(p.name)]
-    err = [p for p in files if _is_stderr(p.name)]
+    if manifest.scheduler == "pbs" and job_id:
+        # Skip an earlier attempt's numbered logs if the current job has yet to start.
+        sequence = job_id.split(".", 1)[0]
+        out = [p for p in files if p.name == f"stdout.{job_id}.log"]
+        err = [p for p in files if p.name == f"stderr.{job_id}.log"]
+        out = out or list(work.glob(f"*.o{sequence}"))
+        err = err or list(work.glob(f"*.e{sequence}"))
+        pbs_log = re.compile(rf"(?:stdout|stderr)\.{pbs.JOB_ID}\.log")
+        untagged = [p for p in files if not pbs_log.fullmatch(p.name)]
+        out = out or [p for p in untagged if _is_stdout(p.name)]
+        err = err or [p for p in untagged if _is_stderr(p.name)]
+    else:
+        if job_id:
+            tagged = [p for p in files if job_id in p.name]
+            if tagged:
+                files = tagged
+        out = [p for p in files if _is_stdout(p.name)]
+        err = [p for p in files if _is_stderr(p.name)]
 
     def newest(paths: list[Path]) -> Path | None:
         return max(paths, key=lambda p: p.stat().st_mtime) if paths else None

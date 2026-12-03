@@ -8,15 +8,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from runops import pbs, slurm
 from runops.adapters.base import exe_str
 from runops.adapters.registry import optional
 from runops.case import core_hours
-from runops.errors import RunError, RunopsError, SlurmTimeoutError, UsageError
-from runops.jobgen import render_job_script, write_job_script
+from runops.errors import RunError, RunopsError, SchedulerTimeoutError, UsageError
+from runops.jobgen import pbs_task_layout, render_job_script, write_job_script
 from runops.manifest import ACTIVE_STATES, Manifest, RunState
 from runops.ops.common import SimContext, run_sim_context
 from runops.project import Project
-from runops.slurm import CommandRunner, default_runner, sbatch, scancel
+from runops.slurm import CommandRunner
 from runops.util import hash_file, now_iso
 
 
@@ -62,6 +63,7 @@ _RUNTIME_JOB_KEYS = {
     "submitted_at",
     "finished_at",
     "last_slurm_state",
+    "last_pbs_state",
     "exit_code",
     "pending_reason",
 }
@@ -73,22 +75,33 @@ def _job_config(manifest: Manifest) -> dict[str, Any]:
 
 def estimate_core_hours(project: Project, manifests: list[Manifest]) -> float:
     style = project.config.site.resource_style
-    return sum(core_hours(_job_config(m), style) for m in manifests)
+    total = 0.0
+    for manifest in manifests:
+        job = _job_config(manifest)
+        if project.config.site.scheduler == "pbs":
+            nodes, ranks, threads = pbs_task_layout(job)
+            job.update(ntasks=nodes * ranks, cpus_per_task=threads)
+        total += core_hours(job, style)
+    return total
 
 
 @dataclass
 class SubmitOptions:
     partition: str = ""
     qos: str = ""
-    dependency: str = ""  # Slurm --dependency value, checked by dependency_spec()
+    dependency: str = ""  # Checked by dependency_spec().
+    group: str = ""
 
 
 _DEPENDENCY_TYPES = ("after", "afterany", "afterburstbuffer", "aftercorr", "afternotok", "afterok")
 _DEPENDENCY_ITEM = re.compile(rf"(?:{'|'.join(_DEPENDENCY_TYPES)})(?::\d+(?:_\d+)?)+|singleton")
 
 
-def dependency_spec(afterok: str = "", dependency: str = "") -> str:
-    """The ``--dependency`` value for sbatch from ``--afterok`` or ``--dependency``.
+_PBS_DEPENDENCY_ITEM = re.compile(rf"(?:afterok|afterany|afternotok|after)(?::{pbs.JOB_ID})+")
+
+
+def dependency_spec(afterok: str = "", dependency: str = "", *, scheduler: str = "slurm") -> str:
+    """Validate the scheduler dependency from ``--afterok`` or ``--dependency``.
 
     Only dependency types with job ids are accepted (``afterany:123,afterok:456``, or
     ``?`` between items for "any of"), so the value is a dependency and nothing else.
@@ -101,6 +114,13 @@ def dependency_spec(afterok: str = "", dependency: str = "") -> str:
     value = f"afterok:{afterok.strip()}" if afterok else dependency.strip()
     if not value:
         return ""
+    if scheduler == "pbs":
+        if not all(_PBS_DEPENDENCY_ITEM.fullmatch(item) for item in value.split(",")):
+            raise UsageError(
+                f"invalid PBS dependency {value!r}: use afterok, afterany, "
+                "afternotok or after with PBS job ids"
+            )
+        return value
     items = re.split(r"[,?]", value)
     if ("," in value and "?" in value) or not all(_DEPENDENCY_ITEM.fullmatch(i) for i in items):
         raise UsageError(
@@ -115,13 +135,13 @@ def submit_run(
     manifest: Manifest,
     options: SubmitOptions | None = None,
     *,
-    runner: CommandRunner = default_runner,
+    runner: CommandRunner | None = None,
     warnings: list[str] | None = None,
 ) -> str:
-    """sbatch *manifest*; returns the job id. Warnings are appended to *warnings*.
+    """Submit *manifest*; returns the job id. Warnings are appended to *warnings*.
 
     The manifest is re-read under :meth:`Project.run_lock`, so a run given twice
-    (or submitted by two processes at once) is sbatch'ed only once.
+    (or submitted by two processes at once) is submitted only once.
     """
     with project.run_lock():
         manifest.reload()
@@ -132,7 +152,7 @@ def _submit_locked(
     project: Project,
     manifest: Manifest,
     options: SubmitOptions,
-    runner: CommandRunner,
+    runner: CommandRunner | None,
     warnings: list[str] | None,
 ) -> str:
     if manifest.status != RunState.CREATED:
@@ -140,25 +160,40 @@ def _submit_locked(
             f"{manifest.id} is {manifest.status.value}; only created runs can be "
             "submitted (use `runo retry` for failed/cancelled runs)"
         )
+    scheduler = project.config.site.scheduler
+    is_pbs = scheduler == "pbs"
+    if options.group:
+        if not is_pbs:
+            raise UsageError("--group requires a PBS site")
+        manifest.job["group"] = options.group
     if options.partition:
         manifest.job["partition"] = options.partition
     if options.qos:
         manifest.job["qos"] = options.qos
+    dependency = dependency_spec(dependency=options.dependency, scheduler=scheduler)
+    manifest.job["scheduler"] = scheduler
     manifest.save()
     job_sh = write_job_for(project, manifest)
-    extra = [f"--dependency={options.dependency}"] if options.dependency else []
     work = manifest.run_dir.resolve() / "work"
     work.mkdir(exist_ok=True)
-    log_path = manifest.run_dir / "submit" / "sbatch.log"
+    tool = "qsub" if is_pbs else "sbatch"
+    log_path = manifest.run_dir / "submit" / f"{tool}.log"
     try:
-        job_id, result = sbatch(job_sh, work, extra=extra, runner=runner)
-    except SlurmTimeoutError as exc:
-        # Slurm may have queued the job without answering; a blind resubmit could double it.
-        _append(log_path, f"[{now_iso()}] UNKNOWN: {exc}; Slurm may have accepted the job\n")
+        if is_pbs:
+            job_id, result = pbs.submit(job_sh, work, dependency=dependency, runner=runner)
+        else:
+            extra = [f"--dependency={dependency}"] if dependency else []
+            job_id, result = slurm.sbatch(
+                job_sh, work, extra=extra, runner=runner or slurm.default_runner
+            )
+    except SchedulerTimeoutError as exc:
+        # A blind resubmit could duplicate an already accepted job.
+        _append(log_path, f"[{now_iso()}] UNKNOWN: {exc}; scheduler may have accepted the job\n")
         name = str(manifest.job.get("job_name") or manifest.id)
-        raise SlurmTimeoutError(
+        lookup = "qstat" if is_pbs else "squeue (or sacct)"
+        raise SchedulerTimeoutError(
             f"{manifest.id}: {exc}; acceptance unknown (the run stays created). Before "
-            f"submitting it again, check squeue (or sacct) for a job named {name}"
+            f"submitting it again, check {lookup} for a job named {name}"
         ) from None
     except RunError as exc:
         _append(log_path, f"[{now_iso()}] FAILED: {exc}\n")
@@ -166,12 +201,15 @@ def _submit_locked(
     _append(log_path, f"[{now_iso()}] {result.stdout.strip()} {result.stderr.strip()}\n")
     now = now_iso()
     attempt = int(manifest.job.get("attempt", 0) or 0) + 1
+    raw_state = "Q" if is_pbs else "PENDING"
+    manifest.job.pop("last_slurm_state", None)
+    manifest.job.pop("last_pbs_state", None)
     manifest.job.update(
         {
             "job_id": job_id,
             "submitted_at": now,
             "finished_at": "",
-            "last_slurm_state": "PENDING",
+            f"last_{scheduler}_state": raw_state,
             "attempt": attempt,
         }
     )
@@ -184,10 +222,11 @@ def _submit_locked(
         "partition": str(manifest.job.get("partition", "")),
         "submitted_at": now,
         "finished_at": "",
-        "slurm_state": "PENDING",
+        "scheduler": scheduler,
+        f"{scheduler}_state": raw_state,
     }
-    if options.dependency:
-        entry["dependency"] = options.dependency  # what the job waits for, as given to sbatch
+    if dependency:
+        entry["dependency"] = dependency
     exe_hash = _current_exe_hash(manifest)
     if exe_hash:
         entry["exe_hash"] = exe_hash
@@ -219,7 +258,7 @@ def submit_runs(
     manifests: list[Manifest],
     options: SubmitOptions | None = None,
     *,
-    runner: CommandRunner = default_runner,
+    runner: CommandRunner | None = None,
     warnings: list[str] | None = None,
     on_result: Callable[[SubmitResult], None] | None = None,
 ) -> list[SubmitResult]:
@@ -230,7 +269,7 @@ def submit_runs(
             job_id = submit_run(project, manifest, options, runner=runner, warnings=warnings)
             result = SubmitResult(manifest.id, job_id, status=manifest.status.value)
         except RunopsError as exc:
-            outcome = "unknown" if isinstance(exc, SlurmTimeoutError) else "not_submitted"
+            outcome = "unknown" if isinstance(exc, SchedulerTimeoutError) else "not_submitted"
             result = SubmitResult(manifest.id, "", outcome, _status_of(manifest), str(exc))
         results.append(result)
         if on_result is not None:
@@ -258,7 +297,7 @@ def cancel_run(
     project: Project,
     manifest: Manifest,
     *,
-    runner: CommandRunner = default_runner,
+    runner: CommandRunner | None = None,
     why: str = "",
     by: str = "",
 ) -> None:
@@ -266,16 +305,20 @@ def cancel_run(
         manifest.reload()
         if manifest.status not in ACTIVE_STATES:
             raise UsageError(f"{manifest.id} is {manifest.status.value}; nothing to cancel")
+        scheduler = manifest.scheduler
         if manifest.job_id:
-            scancel(manifest.job_id, runner=runner)
+            if scheduler == "pbs":
+                pbs.cancel(manifest.job_id, runner=runner)
+            else:
+                slurm.scancel(manifest.job_id, runner=runner or slurm.default_runner)
         now = now_iso()
         manifest.job["finished_at"] = now
-        manifest.job["last_slurm_state"] = "CANCELLED"
+        manifest.job[f"last_{scheduler}_state"] = "CANCELLED"
         manifest.job.pop("pending_reason", None)
         attempts = manifest.job.get("attempts") or []
         if attempts:
             attempts[-1]["finished_at"] = now
-            attempts[-1]["slurm_state"] = "CANCELLED"
+            attempts[-1][f"{scheduler}_state"] = "CANCELLED"
         if why:
             (attempts[-1] if attempts else manifest.job)["cancel_reason"] = why
             manifest.add_note(f"cancelled: {why}", by or "runops")

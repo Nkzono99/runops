@@ -18,10 +18,10 @@ COMMANDS = """\
 | `runo new CASE --why TEXT [--set k=v]... [--job k=v]... [--scratch] [--submit]` | create one run |
 | `runo new --from RUN --why TEXT [--set k=v]... [--job k=v]... [--continue]` | derive a run (keeps its params and [job]) |
 | `runo sweep CASE --set k=v1,v2 [--names k=n1,n2] [--apply] [--submit]` | preview / create a parameter product |
-| `runo submit RUN... [--partition P] [--dependency afterok:JOBID] [--json]` / `runo submit --all DIR` | sbatch created runs |
+| `runo submit RUN... [--partition P] [--group G] [--dependency afterok:JOBID] [--json]` / `runo submit --all DIR` | submit created runs |
 | `runo cancel RUN [--why T]` / `runo retry RUN` | stop a job / reset failed or cancelled to created |
 | `runo context --json` | all active runs (with progress), recent runs, group analysis topics, LOG.md tail |
-| `runo sync` / `runo status RUN` / `runo log RUN [--err]` | refresh state from Slurm / show / read logs |
+| `runo sync` / `runo status RUN` / `runo log RUN [--err]` | refresh state from the scheduler / show / read logs |
 | `runo list [--all] [--case C] [--status S] [--brief] [--json]` | recent + active runs (old, archived and idle scratch hidden); `--brief` drops params/why/notes |
 | `runo note RUN "text"` / `runo pin RUN --reason TEXT` | append an observation / protect a key run |
 | `runo tidy` / `runo tidy --apply` | list / apply cleanup (runs, builds, old analysis logs) |
@@ -67,12 +67,12 @@ the project found from the current directory.
   also submits; "try/test" means a short `--scratch` run that you may submit. Earlier
   runs can supply parameters, while the request decides what happens.
 - **Confirm before compute is spent.** Before any submit, show the runs, partition,
-  resources and core-hours, and wait for the go-ahead. Once Slurm accepts the jobs,
-  report the job ids and end the turn; Slurm does the waiting. When asked to watch,
+  resources and core-hours, and wait for the go-ahead. Once the scheduler accepts the jobs,
+  report the job ids and end the turn. When asked to watch,
   check once early and once near the expected end.
 - **Work within this project.** Requests such as "resubmit everything" mean the runs
-  under `runs/` here: find them with `runo sync` and `runo list`. Account-wide `squeue`
-  and `sacct` help diagnose, but other projects' jobs and jobs this session did not start
+  under `runs/` here: find them with `runo sync` and `runo list`. Account-wide `squeue`,
+  `sacct` or `qstat` help diagnose, but other projects' jobs and jobs this session did not start
   belong to other sessions, so act on them only when the user names them. If nothing
   here matches, say so.
 - **Change runs through `runo`.** Create, submit, cancel and retry the runs under `runs/`
@@ -83,7 +83,7 @@ the project found from the current directory.
   runs; a new case is for a different structure of the base input.
 - **Run work outside runs as project scripts.** Preparation, checks and analysis that
   are not runs (input checks, caches, output checks, plots, report builds) are scripts in
-  this project, submitted with `sbatch` within the scope the user approved. Record the
+  this project, submitted with `sbatch` or `qsub` within the scope the user approved. Record the
   target runs, purpose, job id, resources, dependencies and where results go (the
   investigation README, see below). When a run must wait for such a job, submit it with
   `runo submit RUN --dependency afterok:JOBID`, so its manifest shows what it waits for.

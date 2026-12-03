@@ -17,6 +17,10 @@ LAUNCHER_KINDS = ("srun", "mpirun", "mpiexec", "none")
 _SITE_KEYS = {
     "name",
     "resource_style",
+    "scheduler",
+    "purge_modules",
+    "pbs_group",
+    "extra_pbs",
     "modules",
     "stdout",
     "stderr",
@@ -65,6 +69,10 @@ class SiteConfig:
     extra_sbatch: list[str] = field(default_factory=list)
     setup_commands: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
+    scheduler: str = "slurm"
+    purge_modules: bool = False
+    pbs_group: str = ""
+    extra_pbs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -125,7 +133,8 @@ class ProjectConfig:
         if not name:
             if len(self.launchers) == 1:
                 return next(iter(self.launchers.values()))
-            return LauncherConfig(name="srun", kind="srun", command="srun")
+            kind = "mpiexec" if self.site.scheduler == "pbs" else "srun"
+            return LauncherConfig(name=kind, kind=kind, command=kind)
         try:
             return self.launchers[name]
         except KeyError:
@@ -176,6 +185,10 @@ def parse_config(root: Path, data: dict[str, Any]) -> ProjectConfig:
     site = SiteConfig(
         name=str(site_raw.get("name", "")),
         resource_style=str(site_raw.get("resource_style", "standard")),
+        scheduler=str(site_raw.get("scheduler", "slurm")),
+        purge_modules=site_raw.get("purge_modules", False),
+        pbs_group=str(site_raw.get("pbs_group", "")),
+        extra_pbs=_str_list(site_raw.get("extra_pbs"), "[site].extra_pbs"),
         modules=_str_list(site_raw.get("modules"), "[site].modules"),
         stdout=str(site_raw.get("stdout", "")),
         stderr=str(site_raw.get("stderr", "")),
@@ -183,6 +196,12 @@ def parse_config(root: Path, data: dict[str, Any]) -> ProjectConfig:
         setup_commands=_str_list(site_raw.get("setup_commands"), "[site].setup_commands"),
         env={str(k): str(v) for k, v in _table(site_raw, "env").items()},
     )
+    if site.scheduler not in ("slurm", "pbs"):
+        raise UsageError(f"[site].scheduler must be 'slurm' or 'pbs', got {site.scheduler!r}")
+    if not isinstance(site.purge_modules, bool):
+        raise UsageError("[site].purge_modules must be a boolean")
+    if site.scheduler == "pbs" and site.resource_style != "standard":
+        raise UsageError("PBS requires [site].resource_style = 'standard'")
     if site.resource_style not in ("standard", "rsc"):
         raise UsageError(
             f"[site].resource_style must be 'standard' or 'rsc', got {site.resource_style!r}"

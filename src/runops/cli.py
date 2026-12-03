@@ -16,7 +16,7 @@ from rich.markup import escape
 from rich.table import Table
 from typer.core import TyperGroup
 
-from runops import __version__, slurm
+from runops import __version__
 from runops.errors import RunopsError, UsageError
 from runops.manifest import Manifest, RunState
 from runops.project import Project
@@ -48,7 +48,7 @@ app = typer.Typer(
     cls=_PanelOrder,
     add_completion=False,
     no_args_is_help=True,
-    help="runops: run ledger and Slurm submission for simulation projects.",
+    help="runops: run ledger and job submission for simulation projects.",
     pretty_exceptions_enable=False,
 )
 case_app = typer.Typer(no_args_is_help=True, help="Manage cases (input templates).")
@@ -71,15 +71,11 @@ def _root(
         help="Print the version.",
     ),
 ) -> None:
-    """runops: run ledger and Slurm submission for simulation projects."""
+    """runops: run ledger and job submission for simulation projects."""
 
 
 out = Console(highlight=False, soft_wrap=True)
 err = Console(stderr=True, highlight=False, soft_wrap=True)
-
-
-def _runner() -> slurm.CommandRunner:
-    return slurm.default_runner
 
 
 def _actor() -> str:
@@ -172,7 +168,9 @@ def init(
         None, help="Simulators: NAME or NAME=package-spec (e.g. emses, beach, generic)."
     ),
     site: str = typer.Option(
-        "", "--site", help="Site preset: kudpc | standard (default: guessed from the host name)."
+        "",
+        "--site",
+        help="Site preset: kudpc | grand | standard (default: guessed from the host name).",
     ),
     name: str = typer.Option("", "--name", help="Project name (default: directory name)."),
     no_install: bool = typer.Option(
@@ -243,7 +241,7 @@ def _prompt_site(guessed: str, host: str) -> str:
 
 @app.command(rich_help_panel=MAINTAIN)
 def doctor(as_json: bool = typer.Option(False, "--json")) -> None:
-    """Check configuration, adapters, executables, Slurm and skills."""
+    """Check configuration, adapters, executables, scheduler tools and skills."""
     from runops.ops.setup import doctor as run_doctor
 
     checks = run_doctor(_project())
@@ -420,11 +418,9 @@ def _submit_each(
             out.print(f"submitted {r.id} as job {r.job_id}")
 
     warnings: list[str] = []
-    results = submit_runs(
-        project, manifests, options, runner=_runner(), warnings=warnings, on_result=show
-    )
+    results = submit_runs(project, manifests, options, warnings=warnings, on_result=show)
     _warn(warnings)
-    summary = _submit_summary(results)
+    summary = _submit_summary(results, project.config.site.scheduler)
     if summary:
         err.print(summary, markup=False)
     return results
@@ -434,7 +430,7 @@ def _all_submitted(results: list[SubmitResult]) -> bool:
     return all(r.result == "submitted" for r in results)
 
 
-def _submit_summary(results: list[SubmitResult]) -> str:
+def _submit_summary(results: list[SubmitResult], scheduler: str) -> str:
     """``submitted 2; not submitted 1 (still created): R...`` when a run did not go."""
     left = [r for r in results if r.result == "not_submitted" and r.status == "created"]
     unknown = [r for r in results if r.result == "unknown"]
@@ -446,8 +442,9 @@ def _submit_summary(results: list[SubmitResult]) -> str:
         parts.append(f"not submitted {len(left)} (still created): {', '.join(r.id for r in left)}")
     if unknown:
         parts.append(
-            f"acceptance unknown {len(unknown)} (check squeue before resubmitting): "
-            + ", ".join(r.id for r in unknown)
+            f"acceptance unknown {len(unknown)} "
+            f"(check {'qstat' if scheduler == 'pbs' else 'squeue'} "
+            "before resubmitting): " + ", ".join(r.id for r in unknown)
         )
     if refused:
         parts.append(
@@ -636,22 +633,23 @@ def submit_cmd(
     ),
     partition: str = typer.Option("", "--partition", "-p"),
     qos: str = typer.Option("", "--qos"),
+    group: str = typer.Option("", "--group", help="Override the PBS group_list."),
     afterok: str = typer.Option("", "--afterok", help="Start after this job id succeeds."),
     dependency: str = typer.Option(
         "",
         "--dependency",
-        help="Slurm dependency, e.g. afterany:123,afterok:456 (recorded on the attempt).",
+        help="Scheduler dependency, e.g. afterok:123 (recorded on the attempt).",
     ),
     yes: bool = typer.Option(False, "-y", "--yes"),
     as_json: bool = typer.Option(
         False, "--json", help="Print id, job_id, result, status and error for each run."
     ),
 ) -> None:
-    """Generate job.sh and sbatch created runs (one failure does not stop the rest)."""
+    """Generate job.sh and submit created runs (one failure does not stop the rest)."""
     from runops.ops.submit import SubmitOptions, dependency_spec, estimate_core_hours
 
-    depends = dependency_spec(afterok, dependency)
     project = _project()
+    depends = dependency_spec(afterok, dependency, scheduler=project.config.site.scheduler)
     say = err if as_json else out  # with --json, stdout holds only the JSON
     if all_runs:
         if runs and len(runs) > 1:
@@ -677,7 +675,7 @@ def submit_cmd(
         if len(targets) > 1:
             hours = estimate_core_hours(project, targets)
             _confirm(f"Submit {len(targets)} runs (~{hours:.1f} core-hours)?", yes)
-    options = SubmitOptions(partition=partition, qos=qos, dependency=depends)
+    options = SubmitOptions(partition=partition, qos=qos, dependency=depends, group=group)
     results = _submit_each(project, targets, options, quiet=as_json)
     if as_json:
         _print_json([r.__dict__ for r in results])
@@ -693,14 +691,14 @@ def cancel(
     ),
     yes: bool = typer.Option(False, "-y", "--yes"),
 ) -> None:
-    """scancel submitted/running runs."""
+    """Cancel submitted/running runs."""
     from runops.ops.submit import cancel_run
 
     project = _project()
     targets = _resolve(project, runs)
     _confirm("Cancel " + ", ".join(f"{m.id} (job {m.job_id})" for m in targets) + "?", yes)
     for m in targets:
-        cancel_run(project, m, runner=_runner(), why=why, by=_actor())
+        cancel_run(project, m, why=why, by=_actor())
         out.print(f"cancelled {m.id}")
 
 
@@ -753,8 +751,9 @@ def _status_table(project: Project, manifests: list[Manifest], *, brief: bool = 
             "cancelled": "yellow",
         }.get(s["status"], "")
         status = f"[{color}]{s['status']}[/]" if color else s["status"]
-        if s["status"] == "failed" and s["slurm_state"] not in ("", "FAILED", "UNKNOWN"):
-            status += f" ({s['slurm_state']})"  # e.g. TIMEOUT, OUT_OF_MEMORY
+        scheduler_state = s.get("pbs_state") or s["slurm_state"]
+        if s["status"] == "failed" and scheduler_state not in ("", "FAILED", "UNKNOWN"):
+            status += f" ({scheduler_state})"
         status += escape(_waiting(s))
         elapsed = s["elapsed"]
         if elapsed and s["walltime_used"] is not None:
@@ -789,7 +788,7 @@ def status(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Show manifest state (no Slurm query). Without RUN: active runs."""
+    """Show manifest state. Without RUN: active runs."""
     from runops.manifest import ACTIVE_STATES
 
     project = _project()
@@ -821,12 +820,12 @@ def sync_cmd(
     runs: Optional[list[str]] = typer.Argument(None),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Update submitted/running runs from squeue/sacct."""
+    """Update submitted/running runs from the scheduler."""
     from runops.ops.sync import sync_all
 
     project = _project()
     targets = _resolve(project, runs) if runs else None
-    results = sync_all(project, targets, runner=_runner())
+    results = sync_all(project, targets)
     if as_json:
         _print_json([r.__dict__ for r in results])
         return
@@ -835,7 +834,7 @@ def sync_cmd(
     for r in results:
         change = f"{r.before} -> {r.after}" if r.before != r.after else r.after
         extra = f"  ({r.message})" if r.message else ""
-        out.print(f"{r.run_id}  {change}  {r.slurm_state}{extra}")
+        out.print(f"{r.run_id}  {change}  {r.pbs_state or r.slurm_state}{extra}")
 
 
 @app.command(rich_help_panel=MONITOR)
@@ -1109,9 +1108,7 @@ def tidy(
         if kind not in KINDS:
             raise UsageError(f"unknown kind {kind!r}; known: {', '.join(KINDS)}")
     override = parse_age(older_than) if older_than else None
-    candidates = find_candidates(
-        project, failed_after=override, archive_after=override, runner=_runner()
-    )
+    candidates = find_candidates(project, failed_after=override, archive_after=override)
     if only:
         candidates = [c for c in candidates if c.kind in only]
     if as_json and not apply:
@@ -1128,7 +1125,7 @@ def tidy(
         out.print("preview only; add --apply (optionally --only KIND) to perform")
         return
     _confirm(f"Apply {len(candidates)} actions?", yes)
-    report = apply_candidates(project, candidates, runner=_runner())
+    report = apply_candidates(project, candidates)
     for item in report.applied:
         out.print(f"done {item}")
     for item in report.errors:

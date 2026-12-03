@@ -187,6 +187,10 @@ stdout = "stdout.%J.log"
 stderr = "stderr.%J.log"
 extra_sbatch = []
 setup_commands = []
+# scheduler = "slurm"           # "slurm" | "pbs"
+# purge_modules = false
+# pbs_group = ""
+# extra_pbs = []
 
 [site.env]
 OMP_PROC_BIND = "spread"
@@ -228,6 +232,11 @@ label_max_length = 48             # run 名の自動ラベルの最大文字数�
   branch 違いを並べる用途）。case の `simulator` はこの name を指す。
 - `[site]`、`[launchers.*]`、`[simulators.*].modules` の merge 順は v1 と同じ:
   site modules → launcher modules → simulator modules。
+- `scheduler` の既定は `slurm`。`runo init --site grand` は PBS Professional の設定
+  （`scheduler = "pbs"`、`resource_style = "standard"`、`purge_modules = true`、既定 launcher
+  は `mpiexec`）を作る。GRAND のログインノードでは自動検出する。
+- `purge_modules = true` なら、module を読み込む直前に `module purge` を実行する。
+  `pbs_group` は PBS の既定 group。`extra_pbs` の各行は `#PBS` directive として追加する。
 - 未知の key は **warning を出して無視** する（fail しない）。
 - `[defaults]` の日数と文字数は正の数でなければ設定エラー（exit code 2）。project ごとの運用方針
   （整理の目安、表示期間、命名の長さ）はここに置き、コードに埋め込まない。
@@ -286,6 +295,12 @@ ntasks = 800
   `nodes`、`ntasks`、`processes`、`threads`、`cores`、`extra_sbatch`、`pre_commands`。
   `resource_style = "rsc"` のとき `processes/threads/cores` を `--rsc` に、
   `standard` のとき `nodes/ntasks` を `#SBATCH` に写す。
+- PBS では `partition` は queue、`group` は site の `pbs_group` を上書きする。
+  `nodes` と `sockets`（既定は各 1）、node あたりの `mpiprocs` と rank あたりの
+  `ompthreads` を `select` に写す。`ntasks`（または `processes`）は総 rank 数で、
+  `nodes * mpiprocs` と一致する。`cpus_per_task`（または `threads`）も
+  `ompthreads` の指定に使える。`gpus` を指定した場合は node あたりの `ngpus` を割り当てる。
+  `memory` は node あたり、`extra_pbs` は追加 directive、`qos` は Slurm 専用。
 - `cases/<name>/` 直下の base 入力ファイル（adapter の `case_template()` が返す
   ファイル）と `input/` 配下は、run 作成時に run の `input/` にコピーされ、その後
   adapter の `render_inputs()` が `[params]` を適用して上書きする。それ以外の（`.` で始まらない）
@@ -317,13 +332,16 @@ ntasks = 800
   input/                 # 凍結済み入力。作成後は変更しない
   submit/
     job.sh
-    sbatch.log           # 投入時の stdout/stderr（追記）
+    sbatch.log / qsub.log # 投入時の stdout/stderr（追記）
     exit.<job_id>        # job.sh が終了時に書く exit code、開始・終了時刻、stage（TOML）
-  work/                  # simulator の出力。cwd はここ
+  work/                  # simulator の出力と scheduler のログ
   analysis/              # run に依存する解析（§9.1）
 ```
 
 v1 の `status/` directory は廃止する。状態は manifest のみが持つ。
+PBS の `qsub` は run の `work/` から実行し、job script は run の root に移動する。
+PBS の既定ログ名は `work/stdout.<job_id>.log` と `work/stderr.<job_id>.log`。
+`site.stdout` / `site.stderr` を設定した stream には PBS の `-o` / `-e` を使う。
 
 ### 6.2 manifest.toml
 
@@ -371,7 +389,7 @@ git_dirty = false
 name = "srun"
 
 [job]
-scheduler = "slurm"
+scheduler = "slurm"              # "slurm" | "pbs"
 job_id = "12345"                  # 最新 attempt の job id
 partition = "gr20001a"
 nodes = 1
@@ -421,6 +439,8 @@ text = "初期 sheath が形成されるまで 2e4 step かかった"
 
 規則:
 
+- `[job].scheduler` は `slurm` または `pbs`。PBS は `last_pbs_state` と attempt の
+  `pbs_state` に PBS の状態を保持する。各 attempt に投入先 scheduler を記録する。
 - `manifest.toml` は runops だけが書く。ユーザーと agent は直接編集しない
   （`notes.md` は自由に編集してよい）。
 - v1 の `[intent]`、`[curation]`、`[storage].tier/form/retention_class`、
@@ -455,6 +475,9 @@ created ──submit──▶ submitted ──(slurm)──▶ running ──▶
   scheduler への問い合わせ回数は run 数に依存しない。
   runops が対応づけていない Slurm 状態の job は状態を変えずに `last_slurm_state` だけ残し、
   他の run の更新は続ける。
+- PBS は対象 job を `qstat -xf` でまとめて問い合わせる。終了コードと取消状態を
+  判定し、終了コード 0 の job は adapter の成否判定を適用する。履歴に無い job は
+  exit record または出力から判定する。`cancel` には `qdel` を使う。
 - job.sh は program 終了時に `submit/exit.<job_id>`（`exit_code`、`started_at`、`finished_at`、
   `hostname`、`stage = "run"`）を書く。program より前の準備（`module load`、`export`、`cd`、venv、
   `setup_commands`、`pre_commands`、adapter の `job_prelude`）は `set -e` で実行し、失敗したら
@@ -467,7 +490,7 @@ created ──submit──▶ submitted ──(slurm)──▶ running ──▶
 - `new --from RUN` は case の base 入力ファイルが source の作成時（`[origin].case_input_hash`）から
   変わっていれば warning を出す（拒否しない）。
 - `submit`、`cancel`、`retry`、`sync` は `.runops/run.lock` の中で manifest を読み直してから
-  状態を確認・更新する。同じ run を 2 回指定しても、複数の process から同時に投入しても sbatch は 1 回。
+  状態を確認・更新する。同じ run を 2 回指定しても、複数の process から同時に投入しても投入コマンドは 1 回。
 - `new` / `sweep --apply` は `identity.input_hash` が既存 run と一致するとき warning を出す
   （同じ executable なら「結果は同一のはず」、違えば「executable が違う」）。作成は拒否しない。
 - `purged` state は廃止。`work/` の削除は `[storage].work_purged_at` で表す。
@@ -541,8 +564,8 @@ Organize（`pin`、`archive`、`mv`、`restore`、`delete`、`tidy`）、Project
 
 | command | 効果 |
 |---|---|
-| `runo init [SIM...] [--site kudpc\|standard] [--no-install] [--no-git] [-y]` | `runops.toml`、`cases/`、`runs/`、`LOG.md`、`AGENTS.md`、`.venv` を作る。git repository の外なら `git init`（branch `main`）して、作ったものを最初の commit（`runo init`）にする（`--no-git` で行わない）。SIM ごとに adapter package を `.venv` に install し、skill を展開する（§8）。端末から引数なしで実行すると site と simulator を尋ねる。`--site` が無ければ host 名から推定する（KUDPC のログインノードなら `kudpc`） |
-| `runo doctor [--json]` | `runops.toml` の妥当性、adapter の import 可否、`.venv` に無い package（§4）、executable の存在、`sbatch` の有無、skill の鮮度を検査 |
+| `runo init [SIM...] [--site kudpc\|grand\|standard] [--no-install] [--no-git] [-y]` | `runops.toml`、`cases/`、`runs/`、`LOG.md`、`AGENTS.md`、`.venv` を作る。git repository の外なら `git init`（branch `main`）して、作ったものを最初の commit（`runo init`）にする（`--no-git` で行わない）。SIM ごとに adapter package を `.venv` に install し、skill を展開する（§8）。端末から引数なしで実行すると site と simulator を尋ねる。`--site` が無ければ host 名から推定する（KUDPC のログインノードなら `kudpc`） |
+| `runo doctor [--json]` | `runops.toml` の妥当性、adapter の import 可否、`.venv` に無い package（§4）、executable の存在、scheduler コマンドの有無、skill の鮮度を検査 |
 | `runo update [--skills-only] [-y]` | adapter package を upgrade し、skill を再展開する |
 | `runo build SIM [--force]` | `local_source` simulator を `.runops/build/` に build する（§4.1） |
 | `runo context [--json]` | agent 向け現在地。project 名、simulator、active run 数と全 active run（`--brief` と同じ summary、`active`）、直近 run 5 件、scratch 期限切れ数、`LOG.md` 末尾 20 行、現用 group の解析 topic 名（§9.1）。配置した runops skill が install 済みの runops より古ければ `runo update --skills-only` を促す warning |
@@ -551,11 +574,11 @@ Organize（`pin`、`archive`、`mv`、`restore`、`delete`、`tidy`）、Project
 | `runo new CASE [--why TEXT] [--label L] [--set k=v]... [--job k=v]... [--tag T]... [--scratch] [--dest DIR] [--submit] [--created-by WHO] [--json]` | 単発 run を作る |
 | `runo new --from RUN [--why] [--set k=v]... [--job k=v]... [--job-from-case] [--continue] [--submit]` | 既存 run の params と `[job]` から派生 run を作る（§5）。置き場所の既定は元 run と同じ directory（元 run が archive / scratch なら `runs/<case>/`）。`--continue` は adapter が `extend_inputs()` を実装する場合のみ有効（§8.1） |
 | `runo sweep CASE --set k=v1,v2,... [--set ...] [--names KEY=n1,n2,...]... [--job k=v]... [--label L] [--dest DIR] [--why TEXT] [--apply] [--submit] [--limit N] [--json]` | 直積の候補を表示する。`--apply` で生成。`--submit` は `--apply` と同時のみ有効 |
-| `runo submit RUN... [--partition P] [--qos Q] [--afterok JOBID \| --dependency SPEC] [--json] [-y]` | job.sh を生成して sbatch。`created` 以外は拒否。1 run の失敗で残りを止めず、失敗があれば最後に `submitted N; not submitted M (still created): <ids>`（受理不明と、created でないため拒否した run は別に並べる）を stderr に出して exit code 1。`--json` は run ごとの `id`、`job_id`、`result`（`submitted` / `not_submitted` / `unknown`）、`status`（その後の状態）、`error` を返す。sbatch が 120 s で応答しないときは受理が分からないので `unknown` とし、error に再投入前に squeue で job 名を確かめるよう書き、`submit/sbatch.log` に `UNKNOWN` を残す（run は created のまま）。`--dependency` は Slurm の依存指定（`afterany:123,afterok:456`、`?` 区切りは「いずれか」、`singleton`）をそのまま渡し、種類名と job id 以外の値は exit code 2。`--afterok J` は `--dependency afterok:J` と同じで、両方の指定は exit code 2。渡した値は attempt の `dependency` に残す |
+| `runo submit RUN... [--partition P] [--qos Q] [--group G] [--afterok JOBID \| --dependency SPEC] [--json] [-y]` | job.sh を生成して `sbatch` または `qsub`。`created` 以外は拒否。1 run の失敗で残りを止めず、失敗があれば最後に `submitted N; not submitted M (still created): <ids>`（受理不明と、created でないため拒否した run は別に並べる）を stderr に出して exit code 1。`--json` は run ごとの `id`、`job_id`、`result`（`submitted` / `not_submitted` / `unknown`）、`status`（その後の状態）、`error` を返す。投入コマンドが 120 s で応答しないときは受理が分からないので `unknown` とし、再投入前に `squeue` または `qstat` で job 名を確かめるよう示し、投入ログに `UNKNOWN` を残す（run は created のまま）。`--group` は PBS の group 上書き。`--dependency` は Slurm（`afterany:123,afterok:456`、`?` 区切りは「いずれか」、`singleton`）または PBS（`afterok`、`afterany`、`afternotok`、`after` と PBS job id）の依存指定を受け付ける。`--afterok J` は `--dependency afterok:J` と同じで、両方の指定は exit code 2。渡した値は attempt の `dependency` に残す |
 | `runo submit --all [DIR] [--json] [-y]` | DIR 配下の `created` run をすべて投入。件数と概算 core-hours を表示して確認。`new` / `sweep --apply` / `retry` の `--submit` も含め、失敗の扱いと要約は `submit RUN...` と同じ |
 | `runo cancel RUN... [--why TEXT] [-y]` | scancel して sync。`--why` は `cancelled: ...` の note として残す |
 | `runo retry RUN [--submit] [-y]` | `failed`/`cancelled` を `created` に戻す。直近の cancel に `--why` があれば理由を示して確認を取る |
-| `runo status [RUN...] [--brief] [--json]` | manifest の状態を表示。Slurm を呼ばない。`--brief` は §7.1 |
+| `runo status [RUN...] [--brief] [--json]` | manifest の状態を表示。`--brief` は §7.1 |
 | `runo sync [RUN...] [--json]` | squeue/sacct で状態を更新。引数なしは `submitted`/`running` 全件 |
 | `runo log RUN [--err] [-n N] [-f]` | 最新 job の stdout/stderr を表示。`-f` は tail -f |
 | `runo list [PATH] [--all] [--since 30d] [--case C] [--sweep L] [--status S]... [--tag T]... [--scratch] [--archived] [--brief] [--json]` | run 一覧（§7.4） |
@@ -934,6 +957,7 @@ src/runops/
   launchers.py        # srun / mpirun / mpiexec / none
   jobgen.py
   slurm.py            # sbatch / scancel / squeue / sacct（runner 注入）
+  pbs.py              # qsub / qdel / qstat（runner 注入）
   harness.py          # AGENTS.md / CLAUDE.md 生成
   skills/             # runops 自身の 4 skill（package data）
 ```
@@ -968,7 +992,7 @@ src/runops/
 | ユーザーが編集する TOML | `runops.toml`、`case.toml` の 2 種 |
 | runops が書く TOML | `manifest.toml`、`.runops/skills.lock`、`.runops/index.toml` の 3 種 |
 | 依存 | `typer`、`rich`、`tomli-w`、`tomlkit`、`jinja2`、`packaging`（`mcp` を外す） |
-| テスト実行時間 | 60 秒以内（Slurm は全て mock） |
+| テスト実行時間 | 60 秒以内（scheduler は全て mock） |
 
 ### 13.2 受け入れ基準
 
@@ -976,6 +1000,7 @@ src/runops/
 
 1. `runo init generic -y` した project で `case new` → `new --why x` → `submit`（mock sbatch）→
    `sync`（mock squeue が COMPLETED）→ `list` が 1 件表示し `status = completed` になる。
+   PBS でも `qsub`・`qstat -xf`・`qdel` を mock し、依存指定、状態同期、adapter の失敗判定を確認する。
 2. `new --scratch` した run は `list` 既定で表示されず、`expires_at` を過ぎると
    `tidy` が `expired-scratch` として挙げ、`tidy --apply` で消える。`pinned = true` なら消えない。
 3. run directory を `runs/` 配下の別の場所に `mv` しても `runo status RUN_ID` が見つける。
@@ -1040,6 +1065,7 @@ v2 の文書は次の 4 ファイルだけにする。
 | `.venv` の entry point 探索 | `site.addsitedir` で `.pth` も処理し、探索前に `importlib.invalidate_caches()` | editable install と、mtime が秒単位の Lustre 上での再インストール直後に対応 |
 | migrate の可逆性 | 削除せず `.runops/v1-backup/<stamp>/` と `manifest.v1.toml` に退避 | 実 project の v1 資料を失わない |
 | 依頼と操作範囲、観察方針 | AGENTS.md block と `runops-check-status` に記載 | runhand の work policy から取り込み |
+| GRAND / PBS Professional | `[site].scheduler` で選択し、既存の投入・同期・取消 command を使う | 0.11 の GRAND 実機検証を v2 の run 台帳と package adapter で再現するため |
 | scheduler 問い合わせの一括化 | `sync` / `tidy` は `squeue --jobs=` と `sacct --jobs=` を各 1 回 | run ごとの問い合わせは active run 数に比例して scheduler を叩く。agent は sync を繰り返すので回数を run 数から切り離す |
 | job 側の完了証拠 | job.sh が `submit/exit.<job_id>` を書き、`sync` は sacct より先にこれを見る | sacct の保持期間や会計の欠落で completed run が `failed` に倒れていた（row の products、Sumatra の status tag に相当） |
 | submit 時の executable hash | attempt ごとに `exe_hash` を記録し、作成時と違えば warning | `runo update` 後の retry が作成時の hash のまま別 binary で走っていた |

@@ -625,7 +625,12 @@ def _populate(
             "created_by": request.created_by,
         },
         "simulator": simulator,
-        "job": {"scheduler": "slurm", "job_id": "", "attempt": 0, **spec.job},
+        "job": {
+            "scheduler": project.config.site.scheduler,
+            "job_id": "",
+            "attempt": 0,
+            **spec.job,
+        },
         "params": dict(spec.params),
         "variation": {
             "changed_keys": list(spec.changed),

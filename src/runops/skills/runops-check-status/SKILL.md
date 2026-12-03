@@ -5,7 +5,7 @@ description: Check the progress or result of runops runs (sync, list, log, retry
 
 # Checking runs
 
-1. `runo sync` refreshes every submitted/running run from squeue/sacct.
+1. `runo sync` refreshes every submitted/running run from squeue/sacct or PBS qstat.
 2. `runo list` shows active and recent runs. `--all`, `--case C`, `--status failed`
    and `--json` narrow or widen the view. Archived runs, and scratch runs that are not
    queued or running, are hidden unless `--archived` / `--scratch` is given.
@@ -14,7 +14,7 @@ description: Check the progress or result of runops runs (sync, list, log, retry
    at the finish); a resumed run reads `74% (38% of this job)`, the total and then this
    job's stretch. Use it for speed comparisons instead of timing logs by hand.
    `stalled 6.7h` means the progress has not moved across the last syncs for that long
-   while Slurm still says RUNNING: check `runo log RUN` and the output mtimes before
+   while the scheduler still reports it running: check `runo log RUN` and the output mtimes before
    deciding to cancel. For all active runs at once use `runo context --json` (`active`)
    or `runo list --status running --status submitted --brief --json`.
    A queued run shows why it waits, e.g. `submitted (QOSGrpCpuLimit)`; with
@@ -44,6 +44,6 @@ description: Check the progress or result of runops runs (sync, list, log, retry
 - A job leaving the queue is confirmed by `runo sync` (exit record written by job.sh,
   then the adapter verdict) and the outputs.
 - At the user's deadline, report the last state and leave cancel or resubmit to them.
-- `runo sync` queries Slurm once for all runs, so it is the cheap way to refresh.
+- `runo sync` batches scheduler queries across all active runs.
 
 Summarize conclusions that span several runs in `LOG.md` under a dated heading.

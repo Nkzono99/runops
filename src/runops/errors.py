@@ -28,5 +28,9 @@ class RunError(RunopsError):
     exit_code = 1
 
 
-class SlurmTimeoutError(RunError):
+class SchedulerTimeoutError(RunError):
+    """A scheduler did not acknowledge the command; submission may have succeeded."""
+
+
+class SlurmTimeoutError(SchedulerTimeoutError):
     """A Slurm command gave no answer in time; after sbatch, acceptance is unknown."""

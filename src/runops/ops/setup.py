@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import socket
 import subprocess
@@ -56,6 +57,15 @@ SITE_PRESETS: dict[str, dict[str, Any]] = {
             "emses": ["hdf5/1.12.2_intel-2023.2-impi", "fftw/3.3.10_intel-2022.3-impi"],
         },
     },
+    "grand": {
+        "site": {
+            "name": "grand",
+            "scheduler": "pbs",
+            "resource_style": "standard",
+            "purge_modules": True,
+        },
+        "launcher": {"kind": "mpiexec"},
+    },
     "standard": {
         "site": {"name": "", "resource_style": "standard"},
         "launcher": {"kind": "srun", "use_slurm_ntasks": True},
@@ -71,8 +81,10 @@ def hostname() -> str:
 
 
 def detect_site(host: str | None = None) -> str:
-    """Site preset suggested by the host name (``kudpc`` or ``standard``)."""
+    """Site preset suggested by the host name."""
     name = (hostname() if host is None else host).lower()
+    if re.fullmatch(r"grand[1-5]?", name.split(".", 1)[0]):
+        return "grand"
     return "kudpc" if name.startswith(KUDPC_HOST_PREFIXES) else "standard"
 
 
@@ -187,14 +199,15 @@ def init_project(
             if modules:
                 entry["modules"] = list(modules)
         simulators[sim_name] = entry
+    launcher_name = preset["launcher"]["kind"]
     config: dict[str, Any] = {
         "schema": SCHEMA_VERSION,
         "project": {"name": name or root.name},
         "site": {k: v for k, v in preset["site"].items() if v != ""},
         "simulators": simulators,
-        "launchers": {"srun": dict(preset["launcher"])},
+        "launchers": {launcher_name: dict(preset["launcher"])},
         "defaults": {
-            "launcher": "srun",
+            "launcher": launcher_name,
             "scratch_ttl_days": 7,
             "list_since_days": 30,
             "tidy_failed_days": 30,
@@ -447,12 +460,13 @@ def doctor(project: Project) -> list[Check]:
                 )
         except RunopsError as exc:
             checks.append(Check("warn", f"simulator {sim.name}", str(exc)))
-    if shutil.which("sbatch"):
-        checks.append(Check("ok", "slurm", "sbatch found"))
-    else:
-        checks.append(
-            Check("warn", "slurm", "sbatch not found on this host; submit/sync will fail")
-        )
+    scheduler = project.config.site.scheduler
+    tools = ("qsub", "qstat", "qdel") if scheduler == "pbs" else ("sbatch",)
+    for tool in tools:
+        if shutil.which(tool):
+            checks.append(Check("ok", scheduler, f"{tool} found"))
+        else:
+            checks.append(Check("warn", scheduler, f"{tool} not found on this host"))
     lock = read_lock(project)
     if not lock:
         checks.append(

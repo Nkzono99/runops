@@ -10,7 +10,7 @@
   <a href="https://github.com/Nkzono99/runops/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-5b6670" alt="License"></a>
 </p>
 
-runops は HPC / Slurm のシミュレーションを run directory 単位で記録し、AI エージェントが
+runops は Slurm や PBS Professional を使う HPC のシミュレーションを run directory 単位で記録し、AI エージェントが
 case の準備から投入、確認、整理までを進めるためのツールです。人が打つコマンドは
 `runo init` だけです。
 

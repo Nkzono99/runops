@@ -67,6 +67,13 @@ module は site、launcher、simulator、case の順に結合されます。`gen
 `command`（`{executable}` を置換）と `success_marker`（`work/` 内の完了 marker）も使えます。
 未知の key は warning を出して無視します。
 
+GRAND の設定は `runo init --site grand` で生成できます。`[site].scheduler` は
+`slurm`（既定）または `pbs`。GRAND は `pbs`、`resource_style = "standard"`、既定 launcher
+`mpiexec`、`purge_modules = true` です。読み込む module は simulator ごとに指定できます。
+`[site].pbs_group` は既定の PBS group、`extra_pbs` は追加 directive です。
+PBS の既定ログは `work/stdout.<job_id>.log` と `work/stderr.<job_id>.log` です。
+`stdout` または `stderr` を設定すると、その値を PBS の `-o` または `-e` に渡します。
+
 ## case.toml
 
 `cases/<name>/case.toml` と、同じ directory の base 入力ファイルで case になります。
@@ -101,6 +108,13 @@ ntasks = 800
 dotted key は `a.b`、配列要素は `species.0.wp` または `species[0].wp` です。
 値の違いは case を増やさず、`runo new --set` や `runo sweep` で run として表します。
 
+PBS では `partition` が queue、`group` が `group_list` です。`nodes`、`sockets`、
+`mpiprocs`（node あたり）、`ompthreads`（rank あたり）を `#PBS -l select` に使います。
+`ntasks` または `processes` は総 rank 数で、指定時は `nodes * mpiprocs` と一致させます。
+`cpus_per_task` または `threads` でも rank あたりの thread 数を指定できます。
+`gpus` は node あたりの GPU 数で、`sockets` と併用できません。`memory` は node あたりです。
+PBS の追加 directive は `extra_pbs` に入れます。`--group` は投入時に group を上書きできます。
+
 ## manifest.toml
 
 runops だけが書きます。手で編集しないでください。主な field は次の通りです。
@@ -111,7 +125,7 @@ runops だけが書きます。手で編集しないでください。主な fie
 | `[path]` | `run_dir`（project 相対）、`archived_from`、`archived_at` |
 | `[origin]` | `case`、`sweep`、`parent_run`、`created_by`、`case_input_hash` |
 | `[simulator]` | `name`、`adapter`、`adapter_source`、`adapter_version`、`executable`、`resolver_mode`、`package_version`、`exe_hash`、`git_commit`、`git_dirty`、`build_dir` |
-| `[job]` | case の `[job]` に加え `job_id`、`attempt`、`submitted_at`、`finished_at`、`last_slurm_state`、`exit_code`、待機中の squeue の理由 `pending_reason`、`[[job.attempts]]`（attempt ごとの `job_id`、`started_at`、`exit_code`、`exe_hash`、`elapsed`、`cancel --why` の `cancel_reason`、投入時の依存指定 `dependency`、`runo sync` が付ける `progress`（§進捗）） |
+| `[job]` | case の `[job]` に加え `scheduler`、`job_id`、`attempt`、`submitted_at`、`finished_at`、`last_slurm_state` または `last_pbs_state`、`exit_code`、待機中の理由 `pending_reason`、`[[job.attempts]]`（attempt ごとの `scheduler`、`slurm_state` または `pbs_state`、`job_id`、`started_at`、`exit_code`、`exe_hash`、`elapsed`、`cancel --why` の `cancel_reason`、投入時の依存指定 `dependency`、`runo sync` が付ける `progress`（§進捗）） |
 | `[params]` | case の params に `--set` を適用した最終値 |
 | `[variation]` | `changed_keys`、`job_changed_keys`（case の `[job]` と違う key） |
 | `[identity]` | `input_hash` |
@@ -125,8 +139,8 @@ runops だけが書きます。手で編集しないでください。主な fie
 決まります。`module load`、`cd`、`setup_commands`、`pre_commands` などの準備が失敗すると、job.sh は
 program を起動せずに終わり、`stage = "setup"` と exit code を記録します。
 `sync` と `tidy` は対象 run の job id をまとめて 1 回の `squeue` と `sacct` で
-問い合わせます。runops が知らない Slurm 状態の job は状態を変えず、
-`last_slurm_state` にその状態だけを記録します。
+問い合わせます。PBS job は `qstat -xf` でまとめて問い合わせます。既知の状態に対応しない job
+は状態を維持し、`last_slurm_state` または `last_pbs_state` に scheduler の応答を記録します。
 
 `submit` は executable を hash し直して attempt に記録し、作成時と違えば警告します。
 `new` と `sweep --apply` は同じ入力（`input_hash`）の run が既にあれば警告します。
@@ -137,17 +151,18 @@ program を起動せずに終わり、`stage = "setup"` と exit code を記録�
 
 一括投入で一部の run が受理されなかったときは、`submitted 2; not submitted 1 (still created): R…` の
 要約が出ます。created のままの run だけを `runo submit` し直せば足ります（受理済みの run は created でないので
-拒否されます）。sbatch が 120 秒応答しなかった run は `unknown`（受理不明）で、Slurm が受け付けている
-ことがあるので、squeue で job 名（既定は run id）を確かめてから投入し直します。
+拒否されます）。投入コマンドが 120 秒応答しなかった run は `unknown`（受理不明）です。
+再投入の前に `squeue` または `qstat` で job 名（既定は run id）を確かめます。
 
 `submit`、`cancel`、`retry`、`sync` は lock の中で manifest を読み直してから更新します。
-同じ run を 2 回指定しても、複数のエージェントが同時に投入しても sbatch は 1 回です。
+同じ run を 2 回指定しても、複数のエージェントが同時に投入しても投入コマンドは 1 回です。
 run id は削除後も再利用しません。`--dest` に既存 run の中は指定できません。
 
 ## command
 
 `list --json` と `status --json` は、walltime の根拠として `walltime`、最新 attempt の `elapsed`、
-`walltime_used`（elapsed / walltime）、`slurm_state` も返します。adapter が `progress()` を持てば
+`walltime_used`（elapsed / walltime）、scheduler の状態も返します。Slurm では `slurm_state`、
+PBS では `pbs_state` に状態が入ります。adapter が `progress()` を持てば
 `progress`（`done`、`total`、`unit`、`fraction`、`rate_recent_per_hour`、`rate_attempt_per_hour`、
 `eta_hours`、`last_change_at`、`stalled_hours`、再開した run では今回の区間の割合 `attempt_fraction`）も返し、
 表の `progress` 列に `62% 0.198 s/batch eta 3.1h` と出します。再開した run は `74% (38% of this job)` のように
@@ -171,9 +186,9 @@ run id は削除後も再利用しません。`--dest` に既存 run の中は�
 | `runo new CASE [--why] [--label] [--set k=v]... [--job k=v]... [--tag] [--scratch] [--dest DIR] [--submit] [--json]` | run を 1 つ作る。`--job` はこの run の `[job]` の値 |
 | `runo new --from RUN [--set k=v]... [--job k=v]... [--job-from-case] [--continue]` | 既存 run の params と `[job]` から派生（`--job-from-case` で `[job]` は case から）。置き場所の既定は元 run と同じ directory。`--continue` は adapter の restart 対応が必要 |
 | `runo sweep CASE --set k=v1,v2 ... [--names k=n1,n2...] [--job k=v]... [--label] [--dest DIR] [--limit N] [--apply] [--submit] [--json]` | 直積の候補表示。`--apply` で作成。`--names` は各値の短い label、`--dest` は sweep directory の親 |
-| `runo submit RUN... [-p P] [--qos Q] [--afterok JOB \| --dependency SPEC] [--json]` / `runo submit --all [DIR] [-y]` | job.sh を生成して sbatch。`--dependency` は `afterany:123,afterok:456` のような Slurm の依存指定（種類名と job id だけ。`?` 区切りは「いずれか」、`singleton` も可）。`--afterok J` は `--dependency afterok:J` の略で、両方は指定できない。依存は attempt の `dependency` に残る。1 run が失敗しても残りを投入し、最後に未投入の run を要約して exit code 1（`new` / `sweep` / `retry` の `--submit` も同じ）。`--json` は run ごとの `id`、`job_id`、`result`（`submitted` / `not_submitted` / `unknown`）、`status`、`error` |
+| `runo submit RUN... [-p P] [--qos Q] [--group G] [--afterok JOB \| --dependency SPEC] [--json]` / `runo submit --all [DIR] [-y]` | job.sh を生成して `sbatch` または `qsub`。PBS の `--dependency` は `afterok:123.sjms` のような完全な job id を受け付ける。`--dependency` は `afterany:123,afterok:456` のような Slurm の依存指定（種類名と job id だけ。`?` 区切りは「いずれか」、`singleton` も可）。`--afterok J` は `--dependency afterok:J` の略で、両方は指定できない。依存は attempt の `dependency` に残る。1 run が失敗しても残りを投入し、最後に未投入の run を要約して exit code 1（`new` / `sweep` / `retry` の `--submit` も同じ）。`--json` は run ごとの `id`、`job_id`、`result`（`submitted` / `not_submitted` / `unknown`）、`status`、`error` |
 | `runo cancel RUN... [--why TEXT] [-y]` / `runo retry RUN [--submit] [-y]` | scancel（`--why` は note に残る）/ failed・cancelled を created に戻す（理由付きで cancel された run は確認を取る） |
-| `runo status [RUN...] [--brief]` / `runo sync [RUN...]` / `runo log RUN [--err] [-n N] [-f]` | 状態表示 / Slurm から更新 / log 表示 |
+| `runo status [RUN...] [--brief]` / `runo sync [RUN...]` / `runo log RUN [--err] [-n N] [-f]` | 状態表示 / scheduler から更新 / log 表示 |
 | `runo list [PATH] [--all] [--since 30d] [--case] [--sweep] [--status] [--tag] [--scratch] [--archived] [--brief] [--json]` | run 一覧。`--brief` は `params`、`why`、note を省く（表では note / why 列） |
 | `runo note RUN [TEXT]` / `runo pin RUN [--off] [--reason]` | ノート追記・表示 / pin |
 | `runo mv RUN... [--dest DIR] [--label L] [--why TEXT]` | `runs/` 配下で改名・移動。id、入力、sweep、ノートは保つ。submitted / running と archived は不可。全対象を検査してから移し、1 件でも不可なら何も動かさない |
@@ -185,7 +200,7 @@ project の保守（設定、package、build）:
 
 | command | 動作 |
 |---|---|
-| `runo init [SIM...] [--site kudpc\|standard] [--no-install] [--no-git] [-y]` | project を作る。git repository の外なら `git init` して最初の commit を作る（`--no-git` で行わない）。`SIM` は `emses` や `name=package-spec`。端末から引数なしで実行すると site と simulator を尋ねる。`--site` の既定はホスト名から推定（KUDPC のログインノードなら `kudpc`、`camphor` も同義） |
+| `runo init [SIM...] [--site kudpc\|grand\|standard] [--no-install] [--no-git] [-y]` | project を作る。git repository の外なら `git init` して最初の commit を作る（`--no-git` で行わない）。`SIM` は `emses` や `name=package-spec`。端末から引数なしで実行すると site と simulator を尋ねる。`--site` の既定はホスト名から推定（KUDPC は `kudpc`、GRAND は `grand`） |
 | `runo doctor [--json]` | 設定、adapter の解決経路、`.venv` に無い package、executable、sbatch、skill の鮮度とリンク切れを点検 |
 | `runo update [--skills-only] [-y]` | simulator package を更新し skill と AGENTS.md の管理 block を再生成。`package` を指定した simulator でも、adapter の `pip_packages()` にある他の package（emses の emout など）が `.venv` に無ければ入れる |
 | `runo build SIM [--force]` | `local_source` の simulator を build |
@@ -204,7 +219,7 @@ archived と scratch は表示しません。ただし submitted / running の s
 | `expired-scratch` | 期限切れの scratch run（archived は除く） | delete |
 | `stale-failed` | `tidy_failed_days`（既定 30）日より古い failed / cancelled で、why も note も無い | delete |
 | `old-completed` | `tidy_archive_days`（既定 90）日より古い completed | archive |
-| `orphan-job` | Slurm が知らない submitted / running | sync |
+| `orphan-job` | scheduler の履歴に無い submitted / running | sync |
 | `unused-build` | 非 archived run と pinned run（archived を含む）が参照せず、simulator の現在の build でもない `.runops/build/*`。理由に参照する archived run の数を示す | delete |
 | `analysis-logs` | `tidy_failed_days` より古い解析 log。各 log directory・job 名の最新組は保持 | log のみ delete |
 
