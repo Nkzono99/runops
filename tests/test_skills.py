@@ -78,7 +78,8 @@ def test_init_deploys_adapter_skills_and_update(
     assert {e["name"] for e in dummy} == {"dummy-input-review", "dummy-references"}
     assert {e["version"] for e in dummy} == {"1.0"}
     agents = (root / "AGENTS.md").read_text()
-    assert "`dummy-input-review`" in agents and "<!-- runops:begin -->" in agents
+    # the block does not list skills: the agent harness shows each one with its description
+    assert "dummy-input-review" not in agents and "<!-- runops:begin -->" in agents
 
     # user-owned skill dir with a clashing name stays untouched; user text outside block kept
     (root / ".claude/skills/dummy-references/.managed-by-runops").unlink()

@@ -864,8 +864,9 @@ seal、index を持たない）。
 
 `init` が生成する agent 向けファイルは次だけ。
 
-- `AGENTS.md`: 120 行以内。project 名、simulator、§7.3 の command 表（常用と保守に分ける）、作業の進め方、
-  §9 のノート規約、展開済み skill の一覧。作業の進め方は次の 6 項目で、それぞれ「何をするか」と
+- `AGENTS.md`: 120 行以内。project 名、simulator、ほとんどの session で使う command だけの表（残りは
+  `runo --help` と `runops-reference` に任せる）、作業の進め方、§9 のノート規約。展開済み skill の一覧は
+  書かない（agent のハーネスが説明付きで示す）。作業の進め方は次の 6 項目で、それぞれ「何をするか」と
   短い理由で書く（禁止事項の列挙にしない）。依頼が操作の範囲を決める、submit 前に対象と資源量を
   示して確認を取る、操作対象は起動した project の run と job、管理 run の作成・投入・取消・再試行は
   `runo` を通す（二重投入の防止、job id と attempt の記録、状態更新。variation は case ではなく run、§5）、
@@ -1087,4 +1088,5 @@ v2 の文書は次の 4 ファイルだけにする。
 | 起動検査の書き方（2026-11-12） | `runops-create-run` に節を置く: 短い起動検査は起動と物理設定の成立だけを判定し、定常性・統計誤差・収束は別に評価する。止める条件と警告を分け、閾値に根拠と分母を添え、項目ごとの判定・実測値・単位・閾値・script の版を JSON に残す。代表 1 配置の検査を他の配置に広げない。runops は判定を持たない（§1.4） | 起動検査に運用判断を混ぜて厳しくしすぎた例と、代表 1 配置の試験が他の配置の不良を拾えなかった例が続いた。判定の記録を runops が持つ案は、2 例目が出るまで見送る |
 | `init` が git を始める（2026-11-21） | git repository の外で `init` すると `git init` と最初の commit を行う。`git` が無い、commit に失敗した（user の設定が無いなど）ときは warning を出して続ける。`.gitignore` は `.runops/*` を外して記録の file だけ戻す | project は git 管理を想定していたのに `init` は `.gitignore` を書くだけで、10 project のうち git だったのは自前の repository を持つ 1 つだけだった。`.runops/` の下の cache（snapshot、source、実行 file）が数 GB になり、個別に外す方式では追いつかなかった |
 | command の削除（2026-11-12） | `runo summarize` と adapter の `summarize()` hook、`runo migrate-v1` と `ops/migrate.py` を外す（command 23）。既存 run の `analysis/summary.json` は消さず、読む機能も無い。v1 project には runops 2.8 の `migrate-v1` を案内する（§11）。`legacy_adapters/` は `init` が使うので残す | 4 project の利用痕跡で v2 形式の summary は 6 件だけで、adapter の inspect や project の解析と重複していた。v1 からの移行は一度限りで、残る v1 project も 2.8 で変換できる。上限 25 の枠を常用の機能に残す |
+| 生成 AGENTS.md の command 表と skill 一覧（2026-12-08） | 生成 AGENTS.md の command 表を、ほとんどの session で使う 8 行（`context`、`new`、`new --from`、`sweep`、`submit`、`sync` / `list` / `log`、`note`、`cancel` / `retry`）にし、残りは `runo --help` と `runops-reference` を指す。`## Skills` の名前の一覧は外す。常用と保守の区分は `runo --help` と `runops-reference` に残す | block は session のたびに全文が読み込まれる。全 command の表は `runops-reference` と `runo --help` に同じ内容があり、skill の名前だけの一覧は、ハーネスが説明付きで出す一覧と重なっていた（hubops #4 の計測では、block が project の AGENTS.md の約 118 行を占めていた）。毎回の判断に要るものだけを block に残す |
 | 使い方ガイド | `docs/guide.md` を追加し、文書を 4 ファイルにする（§13.3） | README の依頼例の表と command 一覧の間を埋める、場面ごとの流れ（case と run の分け方、smoke から本計算、状態の決まり方、整理）の置き場所が無かった |

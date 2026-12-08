@@ -10,34 +10,22 @@ BEGIN = "<!-- runops:begin -->"
 END = "<!-- runops:end -->"
 
 COMMANDS = """\
-### Everyday: create and submit, monitor, organize
+The commands of most sessions. `runo --help` and the `runops-reference` skill have every
+command and option (rename, archive, tidy, pin, setup and builds among them).
 
 | command | effect |
 |---|---|
-| `runo case list` / `runo case new NAME --simulator SIM [--from CASE]` | list / scaffold or copy cases |
-| `runo new CASE --why TEXT [--set k=v]... [--job k=v]... [--scratch] [--submit]` | create one run |
-| `runo new --from RUN --why TEXT [--set k=v]... [--job k=v]... [--continue]` | derive a run (keeps its params and [job]) |
-| `runo sweep CASE --set k=v1,v2 [--names k=n1,n2] [--apply] [--submit]` | preview / create a parameter product |
-| `runo submit RUN... [--partition P] [--group G] [--dependency afterok:JOBID] [--json]` / `runo submit --all DIR` | submit created runs |
-| `runo cancel RUN [--why T]` / `runo retry RUN` | stop a job / reset failed or cancelled to created |
-| `runo context --json` | all active runs (with progress), recent runs, group analysis topics, LOG.md tail |
-| `runo sync` / `runo status RUN` / `runo log RUN [--err]` | refresh state from the scheduler / show / read logs |
-| `runo list [--all] [--case C] [--status S] [--brief] [--json]` | recent + active runs (old, archived and idle scratch hidden); `--brief` drops params/why/notes |
-| `runo note RUN "text"` / `runo pin RUN --reason TEXT` | append an observation / protect a key run |
-| `runo tidy` / `runo tidy --apply` | list / apply cleanup (runs, builds, old analysis logs) |
-| `runo mv RUN... [--dest DIR] [--label L] --why TEXT` | rename / move runs, keeping ids and inputs |
-| `runo archive RUN\\|DIR... [--superseded-by RUN\\|DIR --why T]` | move created or finished runs (or a series) to runs/_archive |
-| `runo restore RUN` / `runo delete RUN` | move back / remove |
-
-### Project maintenance (see `runops-maintain`)
-
-| command | effect |
-|---|---|
-| `runo doctor` / `runo update` | check environment / upgrade simulator packages and skills |
-| `runo build SIM` | build a local_source simulator into .runops/build |"""
+| `runo context [--json]` | start here: active runs with progress, recent runs, analysis topics, LOG.md tail |
+| `runo new CASE --why TEXT [--set k=v]... [--job k=v]... [--scratch]` | create one run |
+| `runo new --from RUN --why TEXT [--set k=v]... [--continue]` | derive a run (keeps its params and [job]) |
+| `runo sweep CASE --set k=v1,v2 [--apply]` | preview / create a parameter product |
+| `runo submit RUN... [--dependency afterok:JOBID]` | submit created runs |
+| `runo sync` / `runo list [--status S]` / `runo log RUN [--err]` | refresh state from the scheduler / list runs / read job logs |
+| `runo note RUN "text"` | append an observation to a run |
+| `runo cancel RUN --why T` / `runo retry RUN` | stop a job / reset failed or cancelled to created |"""
 
 
-def render_block(project: Project, skills: list[str]) -> str:
+def render_block(project: Project) -> str:
     sims = (
         "\n".join(
             f"- `{name}`: adapter `{sim.adapter}`, resolver `{sim.resolver_mode}`"
@@ -45,7 +33,6 @@ def render_block(project: Project, skills: list[str]) -> str:
         )
         or "- (none configured yet; add `[simulators.<name>]` to runops.toml)"
     )
-    skill_lines = "\n".join(f"- `{name}`" for name in skills) or "- (none)"
     return f"""{BEGIN}
 # {project.config.name}
 
@@ -115,17 +102,13 @@ Use `runops-analyze` for this workflow; `runo context` lists group topics with a
 Analysis tools the simulator package does not bring go in `.runops/analysis-env/`
 (`uv venv .runops/analysis-env`), so `.venv` stays as `runo update` manages it. Run heavy
 reading and plotting where the site allows compute jobs.
-
-## Skills
-
-{skill_lines}
 {END}
 """
 
 
-def write_harness(project: Project, skills: list[str]) -> list[Path]:
+def write_harness(project: Project) -> list[Path]:
     written: list[Path] = []
-    block = render_block(project, skills)
+    block = render_block(project)
     agents = project.root / "AGENTS.md"
     if agents.is_file():
         text = agents.read_text(encoding="utf-8")

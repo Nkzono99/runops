@@ -23,7 +23,6 @@ from runops.ops.skills import (
     adapter_sources,
     broken_skill_links,
     deploy,
-    deployed_skill_names,
     read_lock,
     runops_source,
 )
@@ -383,7 +382,7 @@ def refresh_agent_files(project: Project) -> list[str]:
     sources = [runops_source(), *adapter_sources(project, warnings)]
     report = deploy(project, sources)
     warnings += report.warnings
-    write_harness(project, deployed_skill_names(project))
+    write_harness(project)
     return warnings
 
 

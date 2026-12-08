@@ -448,9 +448,20 @@ def test_help_groups_everyday_commands_before_maintenance(cli) -> None:  # type:
     assert "summarize" not in out and "migrate-v1" not in out
 
 
-def test_agents_md_splits_everyday_and_maintenance(project_dir: Path) -> None:
+def test_agents_md_lists_only_the_commands_of_most_sessions(project_dir: Path) -> None:
     agents = (project_dir / "AGENTS.md").read_text()
-    everyday = agents.index("### Everyday")
-    maintenance = agents.index("### Project maintenance")
-    assert everyday < agents.index("`runo submit RUN...") < maintenance
-    assert maintenance < agents.index("`runo doctor` / `runo update`")
+    commands = agents[agents.index("## Commands") : agents.index("## How to work here")]
+    for everyday in (
+        "`runo context",
+        "`runo new CASE",
+        "`runo submit RUN...",
+        "`runo sync`",
+        "`runo note RUN",
+    ):
+        assert everyday in commands
+    # everything else is in `runo --help` and the reference skill, which the block points to
+    assert "runops-reference" in commands and "runo --help" in commands
+    for elsewhere in ("runo doctor", "runo build", "runo tidy", "runo restore", "runo pin"):
+        assert elsewhere not in commands
+    assert len(commands.splitlines()) <= 16
+    assert "## Skills" not in agents

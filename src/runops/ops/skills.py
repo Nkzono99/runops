@@ -147,13 +147,6 @@ def stale_runops_skills(project: Project) -> str:
     )
 
 
-def deployed_skill_names(project: Project) -> list[str]:
-    root = project.root / SKILL_ROOTS[0]
-    if not root.is_dir():
-        return []
-    return sorted(p.name for p in root.iterdir() if (p / "SKILL.md").is_file())
-
-
 def _marker_source(marker: Path) -> str:
     try:
         return str(load_toml(marker).get("source", ""))

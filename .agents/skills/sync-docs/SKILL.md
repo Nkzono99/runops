@@ -9,7 +9,7 @@ runops の挙動は複数の場所に書かれている。変更の種類から�
 
 | 変更 | 正本 | 追随させる場所 |
 |---|---|---|
-| command / option の追加・変更 | `SPEC.md` §7.3（先に更新。§13.1 の上限 25 を確認） | `docs/reference.md` の command 表、`src/runops/skills/runops-reference/SKILL.md`、`src/runops/harness.py` の `COMMANDS` |
+| command / option の追加・変更 | `SPEC.md` §7.3（先に更新。§13.1 の上限 25 を確認） | `docs/reference.md` の command 表、`src/runops/skills/runops-reference/SKILL.md`。`src/runops/harness.py` の `COMMANDS` は、ほとんどの session で使う command だけを載せるので、そこにある行を変えたときだけ直す |
 | `runops.toml` / `case.toml` の field | `SPEC.md` §4, §5 | `docs/reference.md`、`config.py` / `case.py` の既知 key 集合 |
 | manifest の field | `SPEC.md` §6.2 | `docs/reference.md` の manifest 表、`src/runops/skills/runops-reference/SKILL.md` の Manifest 節 |
 | adapter 契約・skill 同梱 | `SPEC.md` §8 | `docs/adapter.md`、`adapters/base.py` の docstring、`legacy_adapters/` |

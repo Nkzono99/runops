@@ -55,4 +55,7 @@ tests/          受け入れ基準（SPEC §13.2）ごとのテスト、golden/
 
 - 名詞は case / run / sweep。新しい永続 entity や ID 空間、作成前のゲートを足さない（SPEC §1.2）。
 - simulator 固有の知識を runops に置かない。adapter と skill は simulator package 側。
+- project に生成する AGENTS.md block は、session のたびに全文が読み込まれる。毎回の判断に要る規則と、ほとんどの
+  session で使う command だけを載せ、一覧は `runo --help` と skill に任せる（基準は
+  hubops（Nkzono99/hubops）の開発文書の「指示に何を書くか」）。
 - 利用者が覚えるコマンドは `runo init` だけ。それ以外はエージェントへの依頼で行える形に保つ。
