@@ -148,3 +148,11 @@ def test_toml_override_applies_a_dotted_key_after_its_table(tmp_path: Path) -> N
     config = toml_override(path, params)
     assert config["jobcon"] == {"nstep": 2000, "jobnum": [1, 1]}
     assert load_toml(path)["jobcon"]["nstep"] == 2000
+
+
+def test_toml_override_leaves_the_callers_tables_alone(tmp_path: Path) -> None:
+    path = tmp_path / "plasma.toml"
+    path.write_text("")
+    params = {"jobcon": {"nstep": 10}, "jobcon.nstep": 20}
+    toml_override(path, params)
+    assert params == {"jobcon": {"nstep": 10}, "jobcon.nstep": 20}

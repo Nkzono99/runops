@@ -192,3 +192,16 @@ def test_sync_reports_setup_failure(project_dir: Path, cli, fake_slurm) -> None:
     (result,) = json.loads(cli("sync", "--json").out)
     assert result["after"] == "failed"
     assert "setup failed" in result["message"]
+
+
+def test_new_from_keeps_a_set_into_a_table_through_a_reload(project_dir: Path, cli) -> None:  # type: ignore[no-untyped-def]
+    # The derived run's manifest lists "jobcon.nstep" before the jobcon table; the set must win
+    # in the input, and the recorded table must stay as the source had it.
+    (project_dir / "cases/demo/input.txt").write_text("n = {{ jobcon.nstep }}\n")
+    (src,) = cli("new", "demo", "--set", "jobcon={nstep = 10, jobnum = 1}").run_ids()
+    (mid,) = cli("new", "--from", src, "--set", "jobcon.nstep=20").run_ids()
+    (last,) = cli("new", "--from", mid, "--set", "jobcon.nstep=30").run_ids()
+    for run_id, n in ((mid, 20), (last, 30)):
+        m = _manifest(project_dir, run_id)
+        assert (m.run_dir / "input" / "input.txt").read_text() == f"n = {n}\n"
+        assert m.params["jobcon"] == {"nstep": 10, "jobnum": 1}

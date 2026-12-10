@@ -10,13 +10,14 @@
 
 from __future__ import annotations
 
+import copy
 import shlex
 from pathlib import Path
 from typing import Any
 
 import jinja2
 
-from runops.adapters.base import RuntimeInfo, SimulatorAdapter, exe_str, set_dotted
+from runops.adapters.base import RuntimeInfo, SimulatorAdapter, by_depth, exe_str, set_dotted
 
 
 class GenericAdapter(SimulatorAdapter):
@@ -35,9 +36,9 @@ class GenericAdapter(SimulatorAdapter):
 
     def render_inputs(self, params: dict[str, Any], run_dir: Path) -> list[str]:
         nested: dict[str, Any] = {}
-        for key, value in params.items():
+        for key, value in by_depth(params):  # tables first, then the dotted keys inside them
             try:
-                set_dotted(nested, key, value)
+                set_dotted(nested, key, copy.deepcopy(value))
             except ValueError:
                 nested[key] = value
         env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)

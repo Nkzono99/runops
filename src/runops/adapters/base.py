@@ -25,6 +25,7 @@ Optional (looked up with ``getattr``):
 
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -170,6 +171,7 @@ def toml_override(path: Path, params: dict[str, Any]) -> dict[str, Any]:
     """Apply dotted-key *params* to the TOML file at *path* in place (see :func:`by_depth`)."""
     config = load_toml(path)
     for key, value in by_depth(params):
-        set_dotted(config, key, value)
+        # A copy, so a later dotted key does not change the caller's table.
+        set_dotted(config, key, copy.deepcopy(value))
     path.write_text(tomli_w.dumps(config), encoding="utf-8")
     return config

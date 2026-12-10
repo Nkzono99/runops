@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import itertools
 import shutil
 from collections.abc import Iterable
@@ -557,7 +558,8 @@ def _populate(
     case_moved = bool(recorded) and recorded != case.input_hash()
     rendered: dict[tuple[str, str], Any] = {}
     try:
-        ctx.adapter.render_inputs(dict(spec.params), stage)
+        # Copies: an adapter that writes into a table must not change the recorded params.
+        ctx.adapter.render_inputs(copy.deepcopy(spec.params), stage)
         if case_moved:
             rendered = _input_values(input_dir)
         if request.continue_run and source is not None:
@@ -565,7 +567,7 @@ def _populate(
             if not callable(extend):
                 raise UsageError(f"adapter {ctx.sim.adapter!r} does not support --continue")
             try:
-                extend(source.run_dir, stage, dict(spec.params))
+                extend(source.run_dir, stage, copy.deepcopy(spec.params))
             except NotImplementedError:
                 raise UsageError(
                     f"adapter {ctx.sim.adapter!r} does not support --continue"
