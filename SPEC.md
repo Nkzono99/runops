@@ -371,9 +371,8 @@ sweep = ""                        # sweep label。単発 run は空
 parent_run = ""                   # --from RUN で派生した場合の source
 case_input_hash = "sha256:..."    # 作成時の case の base 入力ファイルの hash
 created_by = "agent"              # "human" | "agent" | 任意文字列
-# --continue で作った run だけが持つ（§8.1）
-# continued = true
-# continue_extra = []             # adapter の continuation_keys 以外で親から変えた params の key
+continued = false                 # new --from RUN --continue で作ったか（§8.1）。2.13 より前の run には無い
+# continue_extra = []             # continued の run だけ。continuation_keys 以外で親から変えた key
 
 [simulator]
 name = "emses"
@@ -578,7 +577,7 @@ Organize（`pin`、`archive`、`mv`、`restore`、`delete`、`tidy`）、Project
 | `runo new --from RUN [--why] [--set k=v]... [--job k=v]... [--job-from-case] [--continue] [--submit]` | 既存 run の params と `[job]` から派生 run を作る（§5）。置き場所の既定は元 run と同じ directory（元 run が archive / scratch なら `runs/<case>/`）。`--continue` は adapter が `extend_inputs()` を実装する場合のみ有効（§8.1） |
 | `runo sweep CASE --set k=v1,v2,... [--set ...] [--names KEY=n1,n2,...]... [--job k=v]... [--label L] [--dest DIR] [--why TEXT] [--apply] [--submit] [--limit N] [--json]` | 直積の候補を表示する。`--apply` で生成。`--submit` は `--apply` と同時のみ有効 |
 | `runo submit RUN... [--partition P] [--qos Q] [--group G] [--afterok JOBID \| --dependency SPEC] [--force] [--json] [-y]` | job.sh を生成して `sbatch` または `qsub`。`created` 以外は拒否。adapter の `check_inputs()`（§8.1）が問題を返した run も拒否し、`--force` のときだけ warning を出して投入する。1 run の失敗で残りを止めず、失敗があれば最後に `submitted N; not submitted M (still created): <ids>`（受理不明と、created でないため拒否した run は別に並べる）を stderr に出して exit code 1。`--json` は run ごとの `id`、`job_id`、`result`（`submitted` / `not_submitted` / `unknown`）、`status`（その後の状態）、`error` を返す。投入コマンドが 120 s で応答しないときは受理が分からないので `unknown` とし、再投入前に `squeue` または `qstat` で job 名を確かめるよう示し、投入ログに `UNKNOWN` を残す（run は created のまま）。`--group` は PBS の group 上書き。`--dependency` は Slurm（`afterany:123,afterok:456`、`?` 区切りは「いずれか」、`singleton`）または PBS（`afterok`、`afterany`、`afternotok`、`after` と PBS job id）の依存指定を受け付ける。`--afterok J` は `--dependency afterok:J` と同じで、両方の指定は exit code 2。渡した値は attempt の `dependency` に残す |
-| `runo submit --all [DIR] [--json] [-y]` | DIR 配下の `created` run をすべて投入。件数と概算 core-hours を表示して確認。`new` / `sweep --apply` / `retry` の `--submit` も含め、失敗の扱いと要約は `submit RUN...` と同じ |
+| `runo submit --all [DIR] [--force] [--json] [-y]` | DIR 配下の `created` run をすべて投入。件数と概算 core-hours を表示して確認。`new` / `sweep --apply` / `retry` の `--submit` も含め、失敗の扱いと要約は `submit RUN...` と同じ |
 | `runo cancel RUN... [--why TEXT] [-y]` | scancel して sync。`--why` は `cancelled: ...` の note として残す |
 | `runo retry RUN [--submit] [-y]` | `failed`/`cancelled` を `created` に戻す。直近の cancel に `--why` があれば理由を示して確認を取る |
 | `runo status [RUN...] [--brief] [--json]` | manifest の状態を表示。`--brief` は §7.1 |
@@ -708,15 +707,21 @@ class SimulatorAdapter(ABC):
   fnmatch の型で返す（例: `jobcon.nstep`、`checkpoint.*`）。終了時刻や checkpoint の key のように、
   同じ計算を先へ延ばすだけの key を挙げる。`extend_inputs()` が自分で書く入力は params に出ないので
   挙げなくてよい。runops は `--continue` の run に `origin.continued = true` と
-  `origin.continue_extra`（親と比べて、この型に当たらない変更 key。params は `jobcon.nstep`、
-  `species.0.wp` の dotted key に揃えて比べる）を記録し、空でなければ warning を出す。拒否はしない
-  （checkpoint から物理を変えて分岐させるのは正当な使い方）。hook が無い adapter では、変えた key は
-  すべて `continue_extra` に入る。`list --json` は両方を返し、hubops などはこれで継続を見分ける。
+  `origin.continue_extra` を記録し、空でなければ warning を出す。`continue_extra` は、親と比べて
+  変わった key のうちこの型に当たらないもの。params は `toml_override` と同じ順（table の後に、その中を
+  指す dotted key）で `jobcon.nstep`、`species.0.wp` の dotted key に揃えて比べ、親を作った後に case の
+  入力ファイルが変わった key（TOML 以外は file 名）も数える。拒否はしない（checkpoint から物理を
+  変えて分岐させるのは正当な使い方）。hook が無い adapter では、変えた key はすべて `continue_extra` に
+  入る。hook が例外を出したら `--continue` は作成せずに終わる。他の run は `continued = false` を持ち、
+  `list --json` は `continued`（記録の無い古い run は null）と `continue_extra` を返す。hubops などは
+  これを継続の判定に使う。
 - `check_inputs(run_dir)` は render 後の入力（`input/`）を見て、そのまま投入すると誤った計算になる
   問題を文字列で返す（例: EMSES の `[meta.physical]` と換算済みの値の食い違い）。`validate_params()`
   は params しか見ないので、入力ファイルどうしの整合はここで調べる。runops は `new` の後に呼んで
-  warning を出し、`submit` の直前にもう一度呼んで、問題があれば投入を拒否する（`--force` で投入）。
-  hook が例外を出したときも問題として扱う。作成は止めない（§1.2 #2）。
+  warning を出し、`submit` の直前にもう一度呼んで、問題があれば投入を拒否する（`runo submit --force`
+  で投入。`new` / `sweep` / `retry` の `--submit` には `--force` が無い）。入力は凍結済み（§6.1）なので、
+  直すには case か `--set` を直した run を作り直す。hook が例外を出したときも問題として扱う。作成は
+  止めない（§1.2 #2）。
 - job.sh は run_dir へ `cd` してから実行する（v1 と同じ。v1 adapter の path 規約
   `input/...`、`work/latest` をそのまま使える）。Slurm の stdout / stderr は `work/` に出る
   （`sbatch --chdir=<run_dir>/work`）。
@@ -1037,8 +1042,11 @@ src/runops/
    build が走り（mock build_command）、manifest に `exe_hash` と `git_commit` が入る。
    2 回目は build が走らない。
 9. v1 の project（`simulators.toml`、schema 1 の `runops.toml` / manifest）を開くと、runops 2.8 の
-   `migrate-v1` を案内して exit code 2 になる。`init emses` / `init beach` は adapter が entry point に
-   無いとき `adapters/<name>.py` を置き、run がそれを「project ローカル」経路で使う。
+   `migrate-v1` を案内して exit code 2 になる。`init` は `adapters/` に何も置かない（adapter は
+   simulator package の entry point か、利用者が置く `adapters/<name>.py` から解決する）。
+9c. `new --from RUN --continue` は `origin.continued` と、adapter の `continuation_keys` に当たらない
+   変更 key（params と case の入力変更）を `origin.continue_extra` に記録する。`check_inputs` が問題を
+   返す run は `new` で warning になり、`submit` で投入されず（他の run は投入される）、`--force` で投入される。
 9b. 同名 adapter が entry point と `adapters/X.py` の両方にあるとき entry point が優先される。
    どちらも無く `generic` でもなければ exit code 2 で案内が出る。
 10. `manifest.toml` の書き込み途中で例外が起きても元のファイルが壊れない。

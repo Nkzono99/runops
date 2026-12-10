@@ -123,7 +123,7 @@ runops だけが書きます。手で編集しないでください。主な fie
 |---|---|
 | `[run]` | `id`、`label`、`status`、`created_at`、`why`、`scratch`、`expires_at`、`pinned`、`tags`、`status_before_archive`、`superseded_by`（置き換え先の run id） |
 | `[path]` | `run_dir`（project 相対）、`archived_from`、`archived_at` |
-| `[origin]` | `case`、`sweep`、`parent_run`、`created_by`、`case_input_hash`。`--continue` で作った run は `continued = true` と `continue_extra`（adapter の `continuation_keys` 以外で親から変えた params の key。空なら同じ計算の続き） |
+| `[origin]` | `case`、`sweep`、`parent_run`、`created_by`、`case_input_hash`、`continued`（`--continue` で作ったか。2.13 より前の run には無く、`list --json` では null）。`--continue` の run は `continue_extra`（adapter の `continuation_keys` 以外で親から変えた key。case の入力変更も含む） |
 | `[simulator]` | `name`、`adapter`、`adapter_source`、`adapter_version`、`executable`、`resolver_mode`、`package_version`、`exe_hash`、`git_commit`、`git_dirty`、`build_dir` |
 | `[job]` | case の `[job]` に加え `scheduler`、`job_id`、`attempt`、`submitted_at`、`finished_at`、`last_slurm_state` または `last_pbs_state`、`exit_code`、待機中の理由 `pending_reason`、`[[job.attempts]]`（attempt ごとの `scheduler`、`slurm_state` または `pbs_state`、`job_id`、`started_at`、`exit_code`、`exe_hash`、`elapsed`、`cancel --why` の `cancel_reason`、投入時の依存指定 `dependency`、`runo sync` が付ける `progress`（§進捗）） |
 | `[params]` | case の params に `--set` を適用した最終値 |
@@ -150,9 +150,10 @@ program を起動せずに終わり、`stage = "setup"` と exit code を記録�
 並べません。どれも作成や投入は拒否しません。
 
 adapter が入力検査（`check_inputs`）を持つ場合、`new` と `sweep --apply` はその問題を警告に出し、
-`submit` は問題のある run を投入しません（`--force` で投入）。`new --from RUN --continue` は、
-継続で変えてよい key（adapter の `continuation_keys`）以外を親から変えたとき、その key を警告に
-並べて `origin.continue_extra` に残します。
+`submit` は問題のある run を投入しません。入力は作成後に変えないので、case か `--set` を直した run を
+作り直して元の run は消します。検査そのものが誤っているときだけ `runo submit --force` で投入します。
+`new --from RUN --continue` は、継続で変えてよい key（adapter の `continuation_keys`）以外を親から
+変えたとき（case の入力ファイルの変更も含む）、その key を警告に並べて `origin.continue_extra` に残します。
 
 一括投入で一部の run が受理されなかったときは、`submitted 2; not submitted 1 (still created): R…` の
 要約が出ます。created のままの run だけを `runo submit` し直せば足ります（受理済みの run は created でないので
@@ -191,7 +192,7 @@ PBS では `pbs_state` に状態が入ります。adapter が `progress()` を�
 | `runo new CASE [--why] [--label] [--set k=v]... [--job k=v]... [--tag] [--scratch] [--dest DIR] [--submit] [--json]` | run を 1 つ作る。`--job` はこの run の `[job]` の値 |
 | `runo new --from RUN [--set k=v]... [--job k=v]... [--job-from-case] [--continue]` | 既存 run の params と `[job]` から派生（`--job-from-case` で `[job]` は case から）。置き場所の既定は元 run と同じ directory。`--continue` は adapter の restart 対応が必要 |
 | `runo sweep CASE --set k=v1,v2 ... [--names k=n1,n2...] [--job k=v]... [--label] [--dest DIR] [--limit N] [--apply] [--submit] [--json]` | 直積の候補表示。`--apply` で作成。`--names` は各値の短い label、`--dest` は sweep directory の親 |
-| `runo submit RUN... [-p P] [--qos Q] [--group G] [--afterok JOB \| --dependency SPEC] [--force] [--json]` / `runo submit --all [DIR] [-y]` | job.sh を生成して `sbatch` または `qsub`。adapter の入力検査（`check_inputs`）が問題を返した run は投入せず、`--force` のときだけ warning を出して投入する。PBS の `--dependency` は `afterok:123.sjms` のような完全な job id を受け付ける。`--dependency` は `afterany:123,afterok:456` のような Slurm の依存指定（種類名と job id だけ。`?` 区切りは「いずれか」、`singleton` も可）。`--afterok J` は `--dependency afterok:J` の略で、両方は指定できない。依存は attempt の `dependency` に残る。1 run が失敗しても残りを投入し、最後に未投入の run を要約して exit code 1（`new` / `sweep` / `retry` の `--submit` も同じ）。`--json` は run ごとの `id`、`job_id`、`result`（`submitted` / `not_submitted` / `unknown`）、`status`、`error` |
+| `runo submit RUN... [-p P] [--qos Q] [--group G] [--afterok JOB \| --dependency SPEC] [--force] [--json]` / `runo submit --all [DIR] [--force] [-y]` | job.sh を生成して `sbatch` または `qsub`。adapter の入力検査（`check_inputs`）が問題を返した run は投入せず、`--force` のときだけ warning を出して投入する（`new` / `sweep` / `retry` の `--submit` には無い）。PBS の `--dependency` は `afterok:123.sjms` のような完全な job id を受け付ける。`--dependency` は `afterany:123,afterok:456` のような Slurm の依存指定（種類名と job id だけ。`?` 区切りは「いずれか」、`singleton` も可）。`--afterok J` は `--dependency afterok:J` の略で、両方は指定できない。依存は attempt の `dependency` に残る。1 run が失敗しても残りを投入し、最後に未投入の run を要約して exit code 1（`new` / `sweep` / `retry` の `--submit` も同じ）。`--json` は run ごとの `id`、`job_id`、`result`（`submitted` / `not_submitted` / `unknown`）、`status`、`error` |
 | `runo cancel RUN... [--why TEXT] [-y]` / `runo retry RUN [--submit] [-y]` | scancel（`--why` は note に残る）/ failed・cancelled を created に戻す（理由付きで cancel された run は確認を取る） |
 | `runo status [RUN...] [--brief]` / `runo sync [RUN...]` / `runo log RUN [--err] [-n N] [-f]` | 状態表示 / scheduler から更新 / log 表示 |
 | `runo list [PATH] [--all] [--since 30d] [--case] [--sweep] [--status] [--tag] [--scratch] [--archived] [--brief] [--json]` | run 一覧。`--brief` は `params`、`why`、note を省く（表では note / why 列） |

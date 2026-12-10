@@ -64,9 +64,9 @@ class Adapter:
 checkpoint の key のように、同じ計算を先へ延ばすだけの key を挙げてください。`extend_inputs` が
 自分で書く入力は params に出ないので挙げなくて構いません。
 
-`continue_extra` が空の run を、hubops などは「同じ計算の続き」として扱います。hook が無いと、
+親を作った後に case の入力ファイルが変わった key も `continue_extra` に入ります。hook が無いと、
 変えた key はすべて `continue_extra` に入ります。物理の値を変えた継続も作れます
-（warning が出て、変えた key が残ります）。
+（warning が出て、変えた key が残ります）。hubops などは `continue_extra` を継続の判定に使います。
 
 ### 入力の検査
 
@@ -115,6 +115,3 @@ package 内の配置どおりの `../../references/X.md`、`../../docs/X.md` は
 
 wheel に含めるには、その directory を package data に入れます。source checkout だけで
 使う場合は、repository 内の path を返しても構いません。
-
-runops 2.12 までの `runo init` が project にコピーした `adapters/emses.py` / `adapters/beach.py`
-は、simulator package の entry point が見つかると使われません。消して構いません。

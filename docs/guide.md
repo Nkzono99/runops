@@ -210,6 +210,11 @@ project の run だけが対象です。同じアカウントの別 project の�
 入力を直すために止めた run は `runo cancel RUN --why "..."` で理由を残すと、別のセッションが
 「消えたジョブ」として再投入しません（`retry` が理由を示して確認を取ります）。
 
+simulator の adapter が入力の検査を持つ場合（例: 物理量と換算済みの値の食い違い）、問題のある run は
+作成時に警告が出て、`runo submit` が投入を拒否します。入力は作成後に変えないので、上の表の
+「入力を直して流し直す」と同じく作り直し、元の run は消します。検査そのものが誤っていると分かった
+ときだけ、`runo submit RUN --force` で投入します。
+
 ## 5. 続きを流す
 
 > R20261015-0003 の続きを 2 倍の step で。
@@ -219,7 +224,7 @@ project の run だけが対象です。同じアカウントの別 project の�
 再開の方法は simulator ごとに違い、adapter が対応している場合だけ使えます
 （MPIEMSES3D、BEACH、GRAIN の adapter が対応しています）。新しい run は元の run を `parent_run` として記録し、
 継続であることを `continued` に残します。step 数のような、計算を先へ延ばすだけの key 以外も変えると、
-変えた key が警告に出て `continue_extra` に残ります（hubops などは、これが空の run だけを同じ計算の続きとして扱います）。
+変えた key が警告に出て `continue_extra` に残ります（hubops の auto などが、継続かどうかの判定に使います）。
 
 前の job が終わるのを待って投入したいときは、「R20261016-0005 が成功したら投げて」と頼めば
 `runo submit RUN --afterok <job_id>` になります。成否にかかわらず終わったら始めるなら

@@ -13,8 +13,8 @@ description: Full runops (runo) command reference, project layout and manifest f
 | `runo new CASE [--why] [--label] [--set k=v]... [--job k=v]... [--tag] [--scratch] [--dest DIR] [--submit] [--json]` | create a run; `--job` sets this run's `[job]` values |
 | `runo new --from RUN [--why] [--set k=v]... [--job k=v]... [--job-from-case] [--continue] [--submit]` | derive a run with the source's params and `[job]` |
 | `runo sweep CASE --set k=v1,v2... [--names k=n1,n2...] [--job k=v]... [--label L] [--dest DIR] [--why] [--apply] [--submit] [--limit N] [--json]` | product of values; `--names` gives each value a short run label |
-| `runo submit RUN... [--partition P] [--qos Q] [--group G] [--afterok JOBID \| --dependency SPEC] [--force] [--json] [-y]` | submit created runs, going on past failures (summary of runs still created); `--dependency afterany:123,afterok:456` is recorded on the attempt; refuses a run whose inputs the adapter's check flags (fix the input; `--force` only when the check is wrong) |
-| `runo submit --all [DIR] [-y]` | submit every created run under DIR |
+| `runo submit RUN... [--partition P] [--qos Q] [--group G] [--afterok JOBID \| --dependency SPEC] [--force] [--json] [-y]` | submit created runs, going on past failures (summary of runs still created); `--dependency afterany:123,afterok:456` is recorded on the attempt; refuses a run the adapter's input check flags (inputs are frozen: make a corrected run; `--force` only when the check is wrong) |
+| `runo submit --all [DIR] [--force] [-y]` | submit every created run under DIR |
 | `runo cancel RUN... [--why TEXT] [-y]` | cancel through the scheduler; `--why` is noted and `retry` asks before reviving |
 | `runo retry RUN [--submit] [-y]` | failed/cancelled -> created |
 | `runo context [--json]` | project summary: all active runs with progress, recent runs, group analysis topics |
