@@ -76,7 +76,73 @@ def test_without_continuation_keys_every_changed_key_is_extra(  # type: ignore[n
 def test_a_derived_run_is_not_a_continuation(project_dir: Path, cli) -> None:  # type: ignore[no-untyped-def]
     (src,) = cli("new", "demo").run_ids()
     (run_id,) = cli("new", "--from", src, "--set", "x=2").run_ids()
-    assert "continued" not in _origin(project_dir, run_id)
+    origin = _origin(project_dir, run_id)
+    assert origin["continued"] is False and "continue_extra" not in origin
+
+
+def test_a_run_made_before_the_field_lists_continued_as_unknown(project_dir: Path, cli) -> None:  # type: ignore[no-untyped-def]
+    (run_id,) = cli("new", "demo").run_ids()
+    m = Project.open(project_dir).resolve_run(run_id)
+    del m.data["origin"]["continued"]
+    m.save()
+    (listed,) = json.loads(cli("list", "--all", "--json").out)
+    assert listed["continued"] is None
+
+
+def test_case_input_changes_count_as_continue_extra(  # type: ignore[no-untyped-def]
+    project_dir: Path, cli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _extendable(monkeypatch, ["x"])
+    (src,) = cli("new", "demo").run_ids()
+    (project_dir / "cases/demo/input.txt").write_text("x = {{ x }}\nname = {{ name }}\nmore\n")
+    res = cli("new", "--from", src, "--continue", "--set", "x=2")
+    (run_id,) = res.run_ids()
+    assert _origin(project_dir, run_id)["continue_extra"] == ["input.txt"]
+
+
+def test_continue_extra_follows_the_rendered_order_of_nested_params(  # type: ignore[no-untyped-def]
+    project_dir: Path, cli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The second run holds the table and a dotted key into it; its reloaded manifest lists the
+    # dotted key first. Read in that order, the table would hide the change to jobcon.nstep.
+    _extendable(monkeypatch, ["x"])
+    (src,) = cli("new", "demo", "--set", "jobcon={nstep = 10, jobnum = 1}").run_ids()
+    (mid,) = cli("new", "--from", src, "--continue", "--set", "jobcon.nstep=20").run_ids()
+    (run_id,) = cli("new", "--from", mid, "--continue", "--set", "jobcon.nstep=30").run_ids()
+    keys = list(Project.open(project_dir).resolve_run(mid).params)
+    assert keys.index("jobcon.nstep") < keys.index("jobcon")
+    assert _origin(project_dir, mid)["continue_extra"] == ["jobcon.nstep"]
+    assert _origin(project_dir, run_id)["continue_extra"] == ["jobcon.nstep"]
+
+
+def test_a_lone_string_from_a_hook_is_one_item(  # type: ignore[no-untyped-def]
+    project_dir: Path, cli, fake_slurm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _extendable(monkeypatch, None)
+    monkeypatch.setattr(GenericAdapter, "continuation_keys", lambda self: "x", raising=False)
+    monkeypatch.setattr(
+        GenericAdapter, "check_inputs", lambda self, d: "one problem", raising=False
+    )
+    res = cli("new", "demo")
+    assert "one problem" in res.err and "\n  o\n" not in res.err
+    (src,) = res.run_ids()
+    (run_id,) = cli("new", "--from", src, "--continue", "--set", "x=2", "--set", "name=b").run_ids()
+    assert _origin(project_dir, run_id)["continue_extra"] == ["name"]
+
+
+def test_a_failing_continuation_keys_stops_the_continue(  # type: ignore[no-untyped-def]
+    project_dir: Path, cli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _extendable(monkeypatch, None)
+
+    def broken(self):  # type: ignore[no-untyped-def]
+        raise RuntimeError("bad table")
+
+    monkeypatch.setattr(GenericAdapter, "continuation_keys", broken, raising=False)
+    (src,) = cli("new", "demo").run_ids()
+    res = cli("new", "--from", src, "--continue")
+    assert res.code == 1 and "continuation_keys failed: bad table" in res.err
+    assert not list((project_dir / "runs").rglob("*.staging"))
 
 
 def _checked(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -121,3 +187,28 @@ def test_a_failing_check_is_a_problem_not_a_pass(  # type: ignore[no-untyped-def
     (run_id,) = cli("new", "demo").run_ids()
     res = cli("submit", run_id)
     assert res.code == 1 and "check_inputs failed: emu not found" in res.err
+
+
+def test_submit_sends_the_clean_runs_and_keeps_the_flagged_created(  # type: ignore[no-untyped-def]
+    project_dir: Path, cli, fake_slurm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _checked(monkeypatch)
+    (bad,) = cli("new", "demo", "--set", "name=bad").run_ids()
+    (good,) = cli("new", "demo", "--set", "name=good").run_ids()
+    res = cli("submit", bad, good, "-y")
+    assert res.code == 1
+    assert "make a corrected run" in res.err and f"runo new --from {bad}" in res.err
+    statuses = {r["id"]: r["status"] for r in json.loads(cli("list", "--all", "--json").out)}
+    assert statuses == {bad: "created", good: "submitted"}
+
+
+def test_the_check_is_not_run_for_a_run_already_submitted(  # type: ignore[no-untyped-def]
+    project_dir: Path, cli, fake_slurm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (run_id,) = cli("new", "demo", "--submit").run_ids()
+    calls: list[Path] = []
+    monkeypatch.setattr(
+        GenericAdapter, "check_inputs", lambda self, d: calls.append(d) or [], raising=False
+    )
+    res = cli("submit", run_id)
+    assert res.code == 1 and "only created runs" in res.err and calls == []

@@ -170,7 +170,9 @@ def _submit_locked(
         )
     if problems and not options.force:
         raise UsageError(
-            f"{manifest.id}: {'; '.join(problems)}. Fix the input (or submit with --force)"
+            f"{manifest.id}: {'; '.join(problems)}. Inputs are frozen: make a corrected run "
+            f"(fix the case, or `runo new --from {manifest.id} --set ...`) and delete this one; "
+            "`runo submit --force` only if the check itself is wrong"
         )
     if problems and warnings is not None:
         warnings += [f"{manifest.id}: submitted with --force despite: {p}" for p in problems]

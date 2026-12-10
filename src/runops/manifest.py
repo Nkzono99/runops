@@ -156,9 +156,10 @@ class Manifest:
         return str(self.section("origin").get("parent_run", ""))
 
     @property
-    def continued(self) -> bool:
-        """Made with ``new --from RUN --continue``."""
-        return bool(self.section("origin").get("continued", False))
+    def continued(self) -> bool | None:
+        """Made with ``new --from RUN --continue``; None for a run made before 2.13 recorded it."""
+        value = self.section("origin").get("continued")
+        return None if value is None else bool(value)
 
     @property
     def continue_extra(self) -> list[str]:

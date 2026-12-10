@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from runops.adapters.base import RuntimeInfo, exe_str
+from runops.adapters.base import RuntimeInfo, by_depth, exe_str
 from runops.adapters.registry import optional
 from runops.case import (
     CASE_FILE,
@@ -55,6 +55,7 @@ class RunSpec:
     job: dict[str, Any] = field(default_factory=dict)
     job_changed: list[str] = field(default_factory=list)
     input_changes: list[str] = field(default_factory=list)  # set for a run derived from another
+    input_change_keys: list[str] = field(default_factory=list)  # their keys (or file names)
 
 
 @dataclass
@@ -175,17 +176,18 @@ def _input_changes(
     before: dict[tuple[str, str], Any],
     after: dict[tuple[str, str], Any],
     explained: set[str],
-) -> list[str]:
-    """What differs between two runs' inputs, leaving out the keys in *explained*."""
-    lines = []
+) -> list[tuple[str, str]]:
+    """What differs between two runs' inputs, leaving out the keys in *explained*:
+    (key or file name, line to show)."""
+    changes = []
     for key in _differing(before, after):
         rel, name = key
         if not name:
-            lines.append(rel)
+            changes.append((rel, rel))
         elif not any(name == k or name.startswith(f"{k}.") for k in explained):
             old, new = (repr(side[key]) if key in side else "-" for side in (before, after))
-            lines.append(f"{name}: {old} -> {new}")
-    return lines
+            changes.append((name, f"{name}: {old} -> {new}"))
+    return changes
 
 
 def _diff(label: str, before: dict[str, Any], after: dict[str, Any]) -> str:
@@ -336,10 +338,13 @@ def create_run(project: Project, request: CreateRequest) -> CreateResult:
             result.changes.append(line)
     extra = result.manifests[0].continue_extra
     if source is not None and extra:
+        patterns = continuation_patterns(sim_context(project, case.simulator))
+        listed = f"the adapter's continuation keys ({', '.join(patterns)})"
+        if not patterns:
+            listed = "the continuation keys (the adapter lists none, so every change counts)"
         result.warnings.append(
             f"{result.manifests[0].id} continues {source.id} but also changes {', '.join(extra)}, "
-            "beyond the adapter's continuation keys; recorded as a continuation with changes "
-            "(origin.continue_extra)"
+            f"beyond {listed}; recorded as a continuation with changes (origin.continue_extra)"
         )
     if source is not None and spec.input_changes:
         # Inputs come from the case as it is now, not as it was for the source.
@@ -486,7 +491,10 @@ def _materialize(
                     shutil.rmtree(leftover, ignore_errors=True)
             raise
     for m in created:
-        warnings += [f"{m.id}: {p} (submit refuses it until fixed)" for p in input_problems(ctx, m)]
+        warnings += [
+            f"{m.id}: {p} (`runo submit` refuses this run; make a corrected one)"
+            for p in input_problems(ctx, m)
+        ]
     return CreateResult(created, warnings)
 
 
@@ -498,7 +506,8 @@ def flat_params(value: Any, prefix: str = "") -> dict[str, Any]:
     other list is one value.
     """
     if isinstance(value, dict):
-        items = [(str(k).replace("[", ".").replace("]", ""), v) for k, v in value.items()]
+        # The order toml_override applies them in, so the result matches the rendered input.
+        items = [(str(k).replace("[", ".").replace("]", ""), v) for k, v in by_depth(value)]
     elif isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
         items = [(str(i), v) for i, v in enumerate(value)]
     else:
@@ -513,15 +522,26 @@ _UNSET = object()
 
 
 def _continuation(
-    ctx: SimContext, parent: dict[str, Any], params: dict[str, Any]
+    ctx: SimContext, parent: dict[str, Any], params: dict[str, Any], input_keys: list[str]
 ) -> dict[str, Any]:
-    """``origin`` fields of a ``--continue`` run: the param keys it changes beyond the
-    adapter's ``continuation_keys`` (empty for a plain continuation)."""
-    patterns = [str(p) for p in optional(ctx.adapter, "continuation_keys", []) or []]
+    """``origin`` fields of a ``--continue`` run: the keys it changes beyond the adapter's
+    ``continuation_keys`` (empty for a plain continuation). *input_keys* are the input values
+    (or files) the case changed since the parent was made; they count like params."""
+    patterns = continuation_patterns(ctx)
     a, b = flat_params(parent), flat_params(params)
-    changed = sorted(k for k in set(a) | set(b) if a.get(k, _UNSET) != b.get(k, _UNSET))
-    extra = [k for k in changed if not any(fnmatch.fnmatchcase(k, p) for p in patterns)]
+    changed = {k for k in set(a) | set(b) if a.get(k, _UNSET) != b.get(k, _UNSET)}
+    changed |= set(input_keys)
+    extra = sorted(k for k in changed if not any(fnmatch.fnmatchcase(k, p) for p in patterns))
     return {"continued": True, "continue_extra": extra}
+
+
+def continuation_patterns(ctx: SimContext) -> list[str]:
+    """The adapter's ``continuation_keys`` (a lone string counts as one pattern)."""
+    try:
+        found = optional(ctx.adapter, "continuation_keys", []) or []
+    except Exception as exc:
+        raise RunError(f"adapter {ctx.sim.adapter} continuation_keys failed: {exc}") from exc
+    return [found] if isinstance(found, str) else [str(p) for p in found]
 
 
 def _param_warnings(ctx: SimContext, runtime: RuntimeInfo, messages: list[Any]) -> list[str]:
@@ -625,9 +645,9 @@ def _populate(
             k.replace("[", ".").replace("]", "") for k in changed_keys(source.params, spec.params)
         }
         explained |= {name for _, name in _differing(rendered, values) if name}
-        spec.input_changes = _input_changes(
-            _input_values(source.run_dir / "input"), values, explained
-        )
+        changes = _input_changes(_input_values(source.run_dir / "input"), values, explained)
+        spec.input_change_keys = [key for key, _ in changes]
+        spec.input_changes = [line for _, line in changes]
 
     now = now_iso()
     run: dict[str, Any] = {
@@ -659,11 +679,9 @@ def _populate(
         "build_dir": runtime.build_dir,
         **{k: v for k, v in provenance.items() if isinstance(v, (str, int, float, bool))},
     }
-    continuation = (
-        _continuation(ctx, source.params, spec.params)
-        if request.continue_run and source is not None
-        else {}
-    )
+    continuation: dict[str, Any] = {"continued": False}
+    if request.continue_run and source is not None:
+        continuation = _continuation(ctx, source.params, spec.params, spec.input_change_keys)
     data: dict[str, Any] = {
         "schema": SCHEMA_VERSION,
         "run": run,

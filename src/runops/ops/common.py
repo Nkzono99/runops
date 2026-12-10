@@ -38,7 +38,7 @@ def input_problems(ctx: SimContext, manifest: Manifest) -> list[str]:
         found = optional(ctx.adapter, "check_inputs", [], manifest.run_dir.resolve()) or []
     except Exception as exc:  # an adapter bug must not look like a clean input
         return [f"adapter {ctx.sim.adapter} check_inputs failed: {exc}"]
-    return [str(p) for p in found]
+    return [found] if isinstance(found, str) else [str(p) for p in found]
 
 
 def inside(path: Path, parent: Path) -> bool:
