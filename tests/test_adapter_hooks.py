@@ -212,3 +212,16 @@ def test_the_check_is_not_run_for_a_run_already_submitted(  # type: ignore[no-un
     )
     res = cli("submit", run_id)
     assert res.code == 1 and "only created runs" in res.err and calls == []
+
+
+def test_adapter_and_user_text_keeps_its_brackets(  # type: ignore[no-untyped-def]
+    project_dir: Path, cli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def check_inputs(self, run_dir: Path) -> list[str]:  # type: ignore[no-untyped-def]
+        return ["input does not follow its [meta.physical]"]
+
+    monkeypatch.setattr(GenericAdapter, "check_inputs", check_inputs, raising=False)
+    res = cli("new", "demo", "--why", "[draft] first try")
+    assert "input does not follow its [meta.physical]" in res.err
+    listed = cli("list", "--all")
+    assert "[draft] first try" in listed.out

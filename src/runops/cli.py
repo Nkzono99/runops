@@ -121,7 +121,7 @@ def _print_json(data: Any) -> None:
 
 def _warn(messages: list[str]) -> None:
     for message in messages:
-        err.print(f"[yellow]warning:[/] {message}")
+        err.print(f"[yellow]warning:[/] {escape(message)}")
 
 
 def _confirm(message: str, yes: bool) -> None:
@@ -250,7 +250,7 @@ def doctor(as_json: bool = typer.Option(False, "--json")) -> None:
     else:
         style = {"ok": "green", "warn": "yellow", "error": "red"}
         for c in checks:
-            out.print(f"[{style[c.level]}]{c.level:5}[/] {c.topic}: {c.message}")
+            out.print(f"[{style[c.level]}]{c.level:5}[/] {escape(c.topic)}: {escape(c.message)}")
     if any(c.level == "error" for c in checks):
         raise typer.Exit(2)
 
@@ -372,10 +372,10 @@ def case_list(as_json: bool = typer.Option(False, "--json")) -> None:
     table = Table("case", "simulator", "params", "description", box=None)
     for row in rows:
         table.add_row(
-            row["name"],
-            row["simulator"],
-            str(row.get("params", "")),
-            row["description"],
+            escape(row["name"]),
+            escape(row["simulator"]),
+            escape(str(row.get("params", ""))),
+            escape(row["description"]),
         )
     _print_table(table)
 
@@ -585,7 +585,7 @@ def sweep(
             box=None,
         )
         for p in plan.points:
-            table.add_row(p.ref, *(str(v) for v in p.values.values()), p.label)
+            table.add_row(p.ref, *(escape(str(v)) for v in p.values.values()), escape(p.label))
         _print_table(table)
         out.print(
             f"{len(plan.points)} runs -> {project.rel(plan.parent)}/  "
@@ -772,15 +772,15 @@ def _status_table(project: Project, manifests: list[Manifest], *, brief: bool = 
         row = [
             s["id"],
             status,
-            s["label"],
-            s["case"],
-            s["sweep"],
+            escape(s["label"]),
+            escape(s["case"]),
+            escape(s["sweep"]),
             relative_age(s["created_at"]),
             elapsed,
-            format_progress(s["progress"]),
+            escape(format_progress(s["progress"])),
         ]
         if not brief:
-            row += [s["last_note"][:60], s["why"][:60]]
+            row += [escape(s["last_note"][:60]), escape(s["why"][:60])]
         table.add_row(*row)
     return table
 
@@ -838,7 +838,7 @@ def sync_cmd(
         out.print("no active runs")
     for r in results:
         change = f"{r.before} -> {r.after}" if r.before != r.after else r.after
-        extra = f"  ({r.message})" if r.message else ""
+        extra = f"  ({escape(r.message)})" if r.message else ""
         out.print(f"{r.run_id}  {change}  {r.pbs_state or r.slurm_state}{extra}")
 
 
@@ -923,7 +923,7 @@ def note(
         out.print(f"noted on {m.id}")
         return
     data = read_notes(m)
-    out.print(f"[bold]{m.id}[/] why: {data['why'] or '-'}")
+    out.print(f"[bold]{m.id}[/] why: {escape(data['why'] or '-')}")
     for n in data["notes"]:
         out.print(f"  {n.get('at', '')} [{n.get('by', '')}] {n.get('text', '')}", markup=False)
     if data["notes_md"]:
@@ -1124,7 +1124,7 @@ def tidy(
         return
     table = Table("kind", "target", "path", "reason", box=None)
     for c in candidates:
-        table.add_row(c.kind, c.target, c.path, c.reason)
+        table.add_row(c.kind, escape(c.target), escape(c.path), escape(c.reason))
     _print_table(table)
     if not apply:
         out.print("preview only; add --apply (optionally --only KIND) to perform")
@@ -1134,7 +1134,7 @@ def tidy(
     for item in report.applied:
         out.print(f"done {item}")
     for item in report.errors:
-        err.print(f"[red]error:[/] {item}")
+        err.print(f"[red]error:[/] {escape(str(item))}")
     if report.errors:
         raise typer.Exit(1)
 
@@ -1146,7 +1146,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         code = app(args=argv, standalone_mode=False)
     except RunopsError as exc:
-        err.print(f"[red]error:[/] {exc}", markup=True)
+        err.print(f"[red]error:[/] {escape(str(exc))}")
         sys.exit(exc.exit_code)
     except typer.Exit as exc:
         sys.exit(exc.exit_code)
