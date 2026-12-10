@@ -31,7 +31,7 @@ class Adapter:
 ```
 
 `render_inputs` は dotted key（`a.b`、`a.0.b`、`a[0].b`）を入力の階層に写してください。
-`toml_override` はこれを実装済みです。`detect_status` が `unknown` を返すと Slurm の
+`toml_override` はこれを実装済みで、table と、その中を指す dotted key が両方あるときは dotted key の値を残します（浅い key から順に適用します）。`detect_status` が `unknown` を返すと Slurm の
 状態で決まります。
 
 ## 任意の hook

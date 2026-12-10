@@ -708,6 +708,9 @@ class SimulatorAdapter(ABC):
   `"boundary.radius" = 7e-6` は `beach.toml` の `[boundary] radius = 7e-6`。
   base 入力が TOML の adapter は、runops が提供する helper
   `runops.adapters.toml_override(path, params)` をそのまま使ってよい。
+  `toml_override` は浅い key から順に適用する。params が table（`jobcon = {nstep = ...}`）と、その中を
+  指す dotted key（`"jobcon.nstep"`）の両方を持つとき、dotted key の値が残る（manifest の TOML は
+  dotted key を table より前に書くため、書かれた順に適用すると `--set` が table に上書きされる）。
   これにより case の `[params]` が空でも `--set` で variation を作れる。
 - v1 の `interactive_config`、`doc_repos`、`knowledge_sources`、`codex_plugins`、
   `parameter_schema`、`default_plot_recipes`、`required_outputs`、`probe_readiness`、

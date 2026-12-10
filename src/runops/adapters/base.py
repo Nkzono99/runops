@@ -148,10 +148,28 @@ def set_dotted(config: dict[str, Any], key: str, value: Any) -> None:
         node = child
 
 
+def _depth(key: str) -> int:
+    try:
+        return len(_steps(key))
+    except ValueError:
+        return 0  # set_dotted reports the bad key
+
+
+def by_depth(params: dict[str, Any]) -> list[tuple[str, Any]]:
+    """*params* in the order to apply them: whole tables before the dotted keys inside them.
+
+    A manifest can hold a table and a dotted key into it (``jobcon = {nstep = ...}`` and
+    ``"jobcon.nstep"``, from a case table and a ``--set``), and its TOML puts quoted dotted keys
+    before tables. Applied in file order, the table would overwrite the ``--set``; the deeper,
+    more specific key wins instead. Keys of equal depth keep their order.
+    """
+    return sorted(params.items(), key=lambda item: _depth(item[0]))
+
+
 def toml_override(path: Path, params: dict[str, Any]) -> dict[str, Any]:
-    """Apply dotted-key *params* to the TOML file at *path* in place."""
+    """Apply dotted-key *params* to the TOML file at *path* in place (see :func:`by_depth`)."""
     config = load_toml(path)
-    for key, value in params.items():
+    for key, value in by_depth(params):
         set_dotted(config, key, value)
     path.write_text(tomli_w.dumps(config), encoding="utf-8")
     return config

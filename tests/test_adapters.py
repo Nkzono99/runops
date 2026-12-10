@@ -9,6 +9,7 @@ import pytest
 from runops.adapters.base import set_dotted, toml_override
 from runops.adapters.registry import resolve_adapter
 from runops.errors import UsageError
+from runops.util import load_toml
 
 LOCAL_ADAPTER = """
 from pathlib import Path
@@ -137,3 +138,13 @@ def test_an_adapter_keeping_summarize_still_works(project_dir: Path, cli, fake_s
     assert cli("sync").code == 0
     assert cli("status", run_id, "--json").code == 0
     assert "oldsim" in cli("doctor").out
+
+
+def test_toml_override_applies_a_dotted_key_after_its_table(tmp_path: Path) -> None:
+    # Reloaded manifests list quoted dotted keys before tables; the --set must still win.
+    path = tmp_path / "plasma.toml"
+    path.write_text("[jobcon]\nnstep = 10\n")
+    params = {"jobcon.nstep": 2000, "jobcon": {"nstep": 960000, "jobnum": [1, 1]}}
+    config = toml_override(path, params)
+    assert config["jobcon"] == {"nstep": 2000, "jobnum": [1, 1]}
+    assert load_toml(path)["jobcon"]["nstep"] == 2000
