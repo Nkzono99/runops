@@ -26,9 +26,8 @@ def test_init_camphor_preset(tmp_path: Path) -> None:
     assert config["simulators"]["mysim"]["package"] == "mysim-pkg"
     for name in ("LOG.md", "notes/README.md", ".gitignore", "AGENTS.md", "CLAUDE.md"):
         assert (root / name).is_file()
-    # no package provides the emses adapter yet -> the bundled port is placed
-    assert (root / "adapters/emses.py").is_file()
-    assert not (root / "adapters/mysim.py").exists()
+    # adapters come from the simulator packages; init copies none into the project
+    assert not (root / "adapters").exists()
 
 
 def _git_identity(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -311,7 +310,7 @@ def test_init_finishes_when_install_fails(
     ):
         assert (tmp_path / name).exists(), name
     assert load_toml(tmp_path / "runops.toml")["simulators"]["beach"]["package"] == "beach-bem>=3.0"
-    assert (tmp_path / "adapters/beach.py").is_file()  # no entry point yet -> bundled port
+    assert not (tmp_path / "adapters").exists()  # `runo update` installs the adapter's package
 
 
 def test_tables_off_a_terminal_keep_whole_cells(

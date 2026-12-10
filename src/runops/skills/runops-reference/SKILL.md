@@ -13,7 +13,7 @@ description: Full runops (runo) command reference, project layout and manifest f
 | `runo new CASE [--why] [--label] [--set k=v]... [--job k=v]... [--tag] [--scratch] [--dest DIR] [--submit] [--json]` | create a run; `--job` sets this run's `[job]` values |
 | `runo new --from RUN [--why] [--set k=v]... [--job k=v]... [--job-from-case] [--continue] [--submit]` | derive a run with the source's params and `[job]` |
 | `runo sweep CASE --set k=v1,v2... [--names k=n1,n2...] [--job k=v]... [--label L] [--dest DIR] [--why] [--apply] [--submit] [--limit N] [--json]` | product of values; `--names` gives each value a short run label |
-| `runo submit RUN... [--partition P] [--qos Q] [--group G] [--afterok JOBID \| --dependency SPEC] [--json] [-y]` | submit created runs, going on past failures (summary of runs still created); `--dependency afterany:123,afterok:456` is recorded on the attempt |
+| `runo submit RUN... [--partition P] [--qos Q] [--group G] [--afterok JOBID \| --dependency SPEC] [--force] [--json] [-y]` | submit created runs, going on past failures (summary of runs still created); `--dependency afterany:123,afterok:456` is recorded on the attempt; refuses a run whose inputs the adapter's check flags (fix the input; `--force` only when the check is wrong) |
 | `runo submit --all [DIR] [-y]` | submit every created run under DIR |
 | `runo cancel RUN... [--why TEXT] [-y]` | cancel through the scheduler; `--why` is noted and `retry` asks before reviving |
 | `runo retry RUN [--submit] [-y]` | failed/cancelled -> created |
@@ -54,7 +54,7 @@ Group analysis lives in `runs/<group>/_analysis/<topic>/`; project analysis in
 ## Manifest
 
 `[run]` id, label, status, why, scratch, expires_at, pinned, tags, superseded_by, `[[notes]]`;
-`[origin]` case, sweep, parent_run; `[simulator]` executable and provenance;
+`[origin]` case, sweep, parent_run, continued and continue_extra (`--continue`); `[simulator]` executable and provenance;
 `[job]` resources, scheduler, job_id, last_slurm_state or last_pbs_state, pending_reason, `[[job.attempts]]` (job_id, exit_code, elapsed, cancel_reason, dependency, progress); `[params]` final values;
 `[variation].changed_keys`, `job_changed_keys`. Status: created -> submitted -> running ->
 completed | failed | cancelled; terminal runs can be archived.

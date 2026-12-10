@@ -19,7 +19,10 @@ Optional (looked up with ``getattr``):
     validate_params(params) -> list[str]
     keep_patterns() -> list[str]
     extend_inputs(src_run, run_dir, params) -> list[str]
+    continuation_keys() -> list[str]
+    check_inputs(run_dir) -> list[str]
     job_prelude(run_dir) -> list[str]
+    progress(run_dir) -> dict | None
     agent_context_dir() -> Path | None
 """
 
@@ -93,6 +96,12 @@ class SimulatorAdapter:
         return []
 
     def keep_patterns(self) -> list[str]:
+        return []
+
+    def continuation_keys(self) -> list[str]:
+        return []
+
+    def check_inputs(self, run_dir: Path) -> list[str]:
         return []
 
     def job_prelude(self, run_dir: Path) -> list[str]:

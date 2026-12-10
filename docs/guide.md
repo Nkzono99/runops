@@ -217,7 +217,9 @@ project の run だけが対象です。同じアカウントの別 project の�
 `runo new --from RUN --continue` で、終わった run の出力から再開する run を作ります。
 `--from` で作る run は元 run と同じ directory に置かれるので、同じ計算の継続は 1 つの directory に並びます。
 再開の方法は simulator ごとに違い、adapter が対応している場合だけ使えます
-（現在は MPIEMSES3D が対応し、`SNAPSHOT1` から再開します）。新しい run は元の run を `parent_run` として記録します。
+（MPIEMSES3D、BEACH、GRAIN の adapter が対応しています）。新しい run は元の run を `parent_run` として記録し、
+継続であることを `continued` に残します。step 数のような、計算を先へ延ばすだけの key 以外も変えると、
+変えた key が警告に出て `continue_extra` に残ります（hubops などは、これが空の run だけを同じ計算の続きとして扱います）。
 
 前の job が終わるのを待って投入したいときは、「R20261016-0005 が成功したら投げて」と頼めば
 `runo submit RUN --afterok <job_id>` になります。成否にかかわらず終わったら始めるなら

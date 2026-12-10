@@ -1,6 +1,6 @@
 ---
 name: simulator-adapter
-description: "Add or update runops v2 support in a simulator's own Python package (runops.adapters entry point, agent_context_dir packaging, tests), or adjust runops.legacy_adapters. Use when a simulator such as MPIEMSES3D, BEACH, or a new code needs to work with runops."
+description: "Add or update runops v2 support in a simulator's own Python package (runops.adapters entry point, agent_context_dir packaging, continuation and input-check hooks, tests). Use when a simulator such as MPIEMSES3D, BEACH, or a new code needs to work with runops."
 ---
 
 # simulator 側の adapter
@@ -16,7 +16,9 @@ Python package に置き、`runops.adapters` entry point で公開する。
    module の import 時に runops を要求しない。契約は `docs/adapter.md`。
    - `render_inputs` は `runops.adapters.toml_override` で dotted key を適用する
    - `build_command` は run_dir を cwd とした argv、`detect_status` は job 終了後の判定
-   - 既存の移植元は `src/runops/legacy_adapters/<name>.py`
+   - 継続できる simulator は `extend_inputs` と `continuation_keys`（終了時刻や checkpoint の
+     key）を書く。hubops はこれで「同じ計算の続き」を見分けるので、hub 側に key を書かせない
+   - 入力ファイルどうしの整合で誤った計算を防げるなら `check_inputs` を書く（`runo submit` が拒否する）
 3. `pyproject.toml` に entry point を足す:
    `[project.entry-points."runops.adapters"] <name> = "<package>.runops_adapter:Adapter"`
 4. skill と reference を wheel に入れ、`agent_context_dir()` で返す。候補は
@@ -31,5 +33,4 @@ Python package に置き、`runops.adapters` entry point で公開する。
 6. E2E: scratch project で `uv venv` → `uv pip install --no-deps <wheel or -e path>` →
    `runo init <name> --no-install` → `runo doctor`（`resolved via entry-point`）→ skill 展開と
    `runo new` の job.sh を確認する。
-7. entry point を持つ版が出たら、runops 側の `legacy_adapters/<name>.py` と
-   `ops/setup.py` の `KNOWN_PACKAGES` を見直す。
+7. `runo init <name>` で package を引けるよう、runops の `ops/setup.py` の `KNOWN_PACKAGES` を見直す。

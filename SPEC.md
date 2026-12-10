@@ -371,6 +371,9 @@ sweep = ""                        # sweep label。単発 run は空
 parent_run = ""                   # --from RUN で派生した場合の source
 case_input_hash = "sha256:..."    # 作成時の case の base 入力ファイルの hash
 created_by = "agent"              # "human" | "agent" | 任意文字列
+# --continue で作った run だけが持つ（§8.1）
+# continued = true
+# continue_extra = []             # adapter の continuation_keys 以外で親から変えた params の key
 
 [simulator]
 name = "emses"
@@ -574,7 +577,7 @@ Organize（`pin`、`archive`、`mv`、`restore`、`delete`、`tidy`）、Project
 | `runo new CASE [--why TEXT] [--label L] [--set k=v]... [--job k=v]... [--tag T]... [--scratch] [--dest DIR] [--submit] [--created-by WHO] [--json]` | 単発 run を作る |
 | `runo new --from RUN [--why] [--set k=v]... [--job k=v]... [--job-from-case] [--continue] [--submit]` | 既存 run の params と `[job]` から派生 run を作る（§5）。置き場所の既定は元 run と同じ directory（元 run が archive / scratch なら `runs/<case>/`）。`--continue` は adapter が `extend_inputs()` を実装する場合のみ有効（§8.1） |
 | `runo sweep CASE --set k=v1,v2,... [--set ...] [--names KEY=n1,n2,...]... [--job k=v]... [--label L] [--dest DIR] [--why TEXT] [--apply] [--submit] [--limit N] [--json]` | 直積の候補を表示する。`--apply` で生成。`--submit` は `--apply` と同時のみ有効 |
-| `runo submit RUN... [--partition P] [--qos Q] [--group G] [--afterok JOBID \| --dependency SPEC] [--json] [-y]` | job.sh を生成して `sbatch` または `qsub`。`created` 以外は拒否。1 run の失敗で残りを止めず、失敗があれば最後に `submitted N; not submitted M (still created): <ids>`（受理不明と、created でないため拒否した run は別に並べる）を stderr に出して exit code 1。`--json` は run ごとの `id`、`job_id`、`result`（`submitted` / `not_submitted` / `unknown`）、`status`（その後の状態）、`error` を返す。投入コマンドが 120 s で応答しないときは受理が分からないので `unknown` とし、再投入前に `squeue` または `qstat` で job 名を確かめるよう示し、投入ログに `UNKNOWN` を残す（run は created のまま）。`--group` は PBS の group 上書き。`--dependency` は Slurm（`afterany:123,afterok:456`、`?` 区切りは「いずれか」、`singleton`）または PBS（`afterok`、`afterany`、`afternotok`、`after` と PBS job id）の依存指定を受け付ける。`--afterok J` は `--dependency afterok:J` と同じで、両方の指定は exit code 2。渡した値は attempt の `dependency` に残す |
+| `runo submit RUN... [--partition P] [--qos Q] [--group G] [--afterok JOBID \| --dependency SPEC] [--force] [--json] [-y]` | job.sh を生成して `sbatch` または `qsub`。`created` 以外は拒否。adapter の `check_inputs()`（§8.1）が問題を返した run も拒否し、`--force` のときだけ warning を出して投入する。1 run の失敗で残りを止めず、失敗があれば最後に `submitted N; not submitted M (still created): <ids>`（受理不明と、created でないため拒否した run は別に並べる）を stderr に出して exit code 1。`--json` は run ごとの `id`、`job_id`、`result`（`submitted` / `not_submitted` / `unknown`）、`status`（その後の状態）、`error` を返す。投入コマンドが 120 s で応答しないときは受理が分からないので `unknown` とし、再投入前に `squeue` または `qstat` で job 名を確かめるよう示し、投入ログに `UNKNOWN` を残す（run は created のまま）。`--group` は PBS の group 上書き。`--dependency` は Slurm（`afterany:123,afterok:456`、`?` 区切りは「いずれか」、`singleton`）または PBS（`afterok`、`afterany`、`afternotok`、`after` と PBS job id）の依存指定を受け付ける。`--afterok J` は `--dependency afterok:J` と同じで、両方の指定は exit code 2。渡した値は attempt の `dependency` に残す |
 | `runo submit --all [DIR] [--json] [-y]` | DIR 配下の `created` run をすべて投入。件数と概算 core-hours を表示して確認。`new` / `sweep --apply` / `retry` の `--submit` も含め、失敗の扱いと要約は `submit RUN...` と同じ |
 | `runo cancel RUN... [--why TEXT] [-y]` | scancel して sync。`--why` は `cancelled: ...` の note として残す |
 | `runo retry RUN [--submit] [-y]` | `failed`/`cancelled` を `created` に戻す。直近の cancel に `--why` があれば理由を示して確認を取る |
@@ -693,12 +696,27 @@ class SimulatorAdapter(ABC):
     def keep_patterns(self) -> list[str]: return []              # purge-work で残す glob
     def extend_inputs(self, src_run: Path, run_dir: Path, params: dict) -> list[str]:
         raise NotImplementedError                                # --continue 対応
+    def continuation_keys(self) -> list[str]: return []          # 継続で変えてよい params の key（fnmatch）
+    def check_inputs(self, run_dir: Path) -> list[str]: return []  # render 後の入力の問題
     def agent_context_dir(self) -> Path | None: return None      # §8.2
     def configure(self, sim_config: dict) -> None: ...           # runops.toml の [simulators.X] を受け取る
     def job_prelude(self, run_dir: Path) -> list[str]: return [] # job.sh で実行直前に置く shell 行
     def progress(self, run_dir: Path) -> dict | None: return None  # §6.4。{done, total, unit, start}
 ```
 
+- `continuation_keys()` は、継続（`new --from RUN --continue`）が親から変えてよい params の key を
+  fnmatch の型で返す（例: `jobcon.nstep`、`checkpoint.*`）。終了時刻や checkpoint の key のように、
+  同じ計算を先へ延ばすだけの key を挙げる。`extend_inputs()` が自分で書く入力は params に出ないので
+  挙げなくてよい。runops は `--continue` の run に `origin.continued = true` と
+  `origin.continue_extra`（親と比べて、この型に当たらない変更 key。params は `jobcon.nstep`、
+  `species.0.wp` の dotted key に揃えて比べる）を記録し、空でなければ warning を出す。拒否はしない
+  （checkpoint から物理を変えて分岐させるのは正当な使い方）。hook が無い adapter では、変えた key は
+  すべて `continue_extra` に入る。`list --json` は両方を返し、hubops などはこれで継続を見分ける。
+- `check_inputs(run_dir)` は render 後の入力（`input/`）を見て、そのまま投入すると誤った計算になる
+  問題を文字列で返す（例: EMSES の `[meta.physical]` と換算済みの値の食い違い）。`validate_params()`
+  は params しか見ないので、入力ファイルどうしの整合はここで調べる。runops は `new` の後に呼んで
+  warning を出し、`submit` の直前にもう一度呼んで、問題があれば投入を拒否する（`--force` で投入）。
+  hook が例外を出したときも問題として扱う。作成は止めない（§1.2 #2）。
 - job.sh は run_dir へ `cd` してから実行する（v1 と同じ。v1 adapter の path 規約
   `input/...`、`work/latest` をそのまま使える）。Slurm の stdout / stderr は `work/` に出る
   （`sbatch --chdir=<run_dir>/work`）。
@@ -800,16 +818,12 @@ simulator package が無くても使えるよう `generic` adapter を同梱す�
 
 ### 8.5 既存 adapter の移行
 
-v1 の `emses` / `beach` adapter は次の順で runops 本体から出す。
+v1 の `emses` / `beach` adapter は、v2 契約に移植した版を 2.12 まで `src/runops/legacy_adapters/`
+に同梱し、entry point が見つからないとき `init` が project の `adapters/` にコピーしていた。
+MPIEMSES3D（`mpiemses3d-tools`）と BEACH（`beach-bem` 3.0 以降）が entry point を出したので削除した。
+project にコピー済みの `adapters/emses.py` / `adapters/beach.py` は、entry point が見つかると
+使われない（解決順 1 が優先）ので、ユーザーが消せばよい。
 
-1. v2 契約（§8.1）に移植した `emses.py` と `beach.py` を `src/runops/legacy_adapters/` に
-   置く。registry には登録しない。`runo init` が実行時に読むため package に含める。
-2. `runo init` は `emses` / `beach` の adapter が entry point で見つからないとき、
-   対応する file を project の `adapters/` にコピーする（既にあれば触らない）。
-   これで simulator repo の対応を待たずに project が動く。
-3. MPIEMSES3D と BEACH の Python package に entry point と `agent_context_dir()` を追加したら、
-   `legacy_adapters/` の該当 file を削除する。project ローカルの copy は entry point が
-   見つかると使われなくなる（解決順 1 が優先）ので、ユーザーが消せばよい。
 ---
 
 ## 9. ノートと解析
@@ -927,8 +941,7 @@ v1 project の変換は、一回限りの command `runo migrate-v1` として ru
   `analysis/story/`、`gateway/plugins/`、`harness/`、`mcp/`、`core/demo/`、
   `core/knowledge*`、`operator/migrations/`、`cli/update_harness.py`、
   `templates/skills/`（4 つの runops skill は新規に書く）、`templates/harness/`、
-  `adapters/contrib/`（emses / beach は §8.5 の手順で `src/runops/legacy_adapters/` に移植し、
-  package からは外す）。
+  `adapters/contrib/`（emses / beach は §8.5 の手順で移植し、simulator package に移した）。
 
 ### 12.2 module 構成
 
@@ -957,7 +970,6 @@ src/runops/
     base.py           # Protocol、RuntimeInfo、toml_override、set_dotted
     registry.py
     generic.py
-  legacy_adapters/    # v1 emses / beach の移植（init がコピー）
   launchers.py        # srun / mpirun / mpiexec / none
   jobgen.py
   slurm.py            # sbatch / scancel / squeue / sacct（runner 注入）
@@ -1090,6 +1102,7 @@ v2 の文書は次の 4 ファイルだけにする。
 | 代表値と再現性の書き方（2026-11-12） | `runops-analyze` の `report-guide.md` に 2 点を足す: 代表値の図には平均する領域・重み・基準を本文に書く。再現性の検査は bitwise の一致、標本のばらつき、物理量の許容差を分けて設計する | 面積平均した電位の基準と領域が読み手と食い違った。並列 Monte Carlo の逐点一致を求めて、加算順序の違いを不一致と取り違えた |
 | 起動検査の書き方（2026-11-12） | `runops-create-run` に節を置く: 短い起動検査は起動と物理設定の成立だけを判定し、定常性・統計誤差・収束は別に評価する。止める条件と警告を分け、閾値に根拠と分母を添え、項目ごとの判定・実測値・単位・閾値・script の版を JSON に残す。代表 1 配置の検査を他の配置に広げない。runops は判定を持たない（§1.4） | 起動検査に運用判断を混ぜて厳しくしすぎた例と、代表 1 配置の試験が他の配置の不良を拾えなかった例が続いた。判定の記録を runops が持つ案は、2 例目が出るまで見送る |
 | `init` が git を始める（2026-11-21） | git repository の外で `init` すると `git init` と最初の commit を行う。`git` が無い、commit に失敗した（user の設定が無いなど）ときは warning を出して続ける。`.gitignore` は `.runops/*` を外して記録の file だけ戻す | project は git 管理を想定していたのに `init` は `.gitignore` を書くだけで、10 project のうち git だったのは自前の repository を持つ 1 つだけだった。`.runops/` の下の cache（snapshot、source、実行 file）が数 GB になり、個別に外す方式では追いつかなかった |
-| command の削除（2026-11-12） | `runo summarize` と adapter の `summarize()` hook、`runo migrate-v1` と `ops/migrate.py` を外す（command 23）。既存 run の `analysis/summary.json` は消さず、読む機能も無い。v1 project には runops 2.8 の `migrate-v1` を案内する（§11）。`legacy_adapters/` は `init` が使うので残す | 4 project の利用痕跡で v2 形式の summary は 6 件だけで、adapter の inspect や project の解析と重複していた。v1 からの移行は一度限りで、残る v1 project も 2.8 で変換できる。上限 25 の枠を常用の機能に残す |
+| command の削除（2026-11-12） | `runo summarize` と adapter の `summarize()` hook、`runo migrate-v1` と `ops/migrate.py` を外す（command 23）。既存 run の `analysis/summary.json` は消さず、読む機能も無い。v1 project には runops 2.8 の `migrate-v1` を案内する（§11）。`legacy_adapters/` は `init` が使うので残す（2.13 で削除、§8.5） | 4 project の利用痕跡で v2 形式の summary は 6 件だけで、adapter の inspect や project の解析と重複していた。v1 からの移行は一度限りで、残る v1 project も 2.8 で変換できる。上限 25 の枠を常用の機能に残す |
 | 生成 AGENTS.md の command 表と skill 一覧（2026-12-08） | 生成 AGENTS.md の command 表を、ほとんどの session で使う 8 行（`context`、`new`、`new --from`、`sweep`、`submit`、`sync` / `list` / `log`、`note`、`cancel` / `retry`）にし、残りは `runo --help` と `runops-reference` を指す。`## Skills` の名前の一覧は外す。常用と保守の区分は `runo --help` と `runops-reference` に残す | block は session のたびに全文が読み込まれる。全 command の表は `runops-reference` と `runo --help` に同じ内容があり、skill の名前だけの一覧は、ハーネスが説明付きで出す一覧と重なっていた（hubops #4 の計測では、block が project の AGENTS.md の約 118 行を占めていた）。毎回の判断に要るものだけを block に残す |
 | 使い方ガイド | `docs/guide.md` を追加し、文書を 4 ファイルにする（§13.3） | README の依頼例の表と command 一覧の間を埋める、場面ごとの流れ（case と run の分け方、smoke から本計算、状態の決まり方、整理）の置き場所が無かった |
+| 継続と入力検査を adapter に移す（2026-12-10） | adapter の任意 hook に `continuation_keys()` と `check_inputs(run_dir)` を足す。`--continue` の run は `origin.continued` と `origin.continue_extra` を記録して `list --json` に出し、`submit` は `check_inputs()` の問題で拒否する（`--force` で投入）。`legacy_adapters/` と `init` のコピーを外す | hubops の auto が、継続で変えてよい key を adapter 名（beach / emses / emses_checkpoint / grain）ごとに持ち、EMSES の `[meta.physical]` 検査を `emu apply` で自前に行っていた。runops は `--continue` を知っているのに記録せず、hub が params の差分から推測し直していた。新しい simulator（DRIFT など）が増えるたびに hub の設定を書き足す形を避け、simulator の知識は adapter、判定は runops、運用の方針は hub に置く。投入の拒否は作成のゲートではなく、誤った計算の投入を止めるだけなので §1.2 #2 に反しない。legacy は §8.5 の削除条件（両 package の entry point）を満たし、コピーを使う project も無かった |

@@ -156,6 +156,16 @@ class Manifest:
         return str(self.section("origin").get("parent_run", ""))
 
     @property
+    def continued(self) -> bool:
+        """Made with ``new --from RUN --continue``."""
+        return bool(self.section("origin").get("continued", False))
+
+    @property
+    def continue_extra(self) -> list[str]:
+        """Param keys a continuation changes beyond its adapter's ``continuation_keys``."""
+        return [str(k) for k in self.section("origin").get("continue_extra", [])]
+
+    @property
     def superseded_by(self) -> list[str]:
         return [str(r) for r in self.run.get("superseded_by", [])]
 
@@ -227,6 +237,8 @@ class Manifest:
             "job_changed_keys": list(self.section("variation").get("job_changed_keys", [])),
             "resources": {k: self.job[k] for k in _RESOURCE_KEYS if k in self.job},
             "parent_run": self.parent_run,
+            "continued": self.continued,
+            "continue_extra": self.continue_extra,
             "superseded_by": self.superseded_by,
             "exe_hash": str(self.section("simulator").get("exe_hash", "")),
             "input_hash": str(self.section("identity").get("input_hash", "")),

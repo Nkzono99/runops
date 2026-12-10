@@ -97,7 +97,3 @@ mypy_path = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-
-[tool.coverage.run]
-# Exercised from copies inside test projects (project-local adapters).
-omit = ["src/runops/legacy_adapters/*"]

@@ -15,7 +15,7 @@ from runops.case import core_hours
 from runops.errors import RunError, RunopsError, SchedulerTimeoutError, UsageError
 from runops.jobgen import pbs_task_layout, render_job_script, write_job_script
 from runops.manifest import ACTIVE_STATES, Manifest, RunState
-from runops.ops.common import SimContext, run_sim_context
+from runops.ops.common import SimContext, input_problems, run_sim_context
 from runops.project import Project
 from runops.slurm import CommandRunner
 from runops.util import hash_file, now_iso
@@ -91,6 +91,7 @@ class SubmitOptions:
     qos: str = ""
     dependency: str = ""  # Checked by dependency_spec().
     group: str = ""
+    force: bool = False  # submit even when the adapter's check_inputs reports problems
 
 
 _DEPENDENCY_TYPES = ("after", "afterany", "afterburstbuffer", "aftercorr", "afternotok", "afterok")
@@ -143,9 +144,14 @@ def submit_run(
     The manifest is re-read under :meth:`Project.run_lock`, so a run given twice
     (or submitted by two processes at once) is submitted only once.
     """
+    ctx = run_sim_context(project, manifest)
+    # Outside the lock: an adapter's check may run an external tool for a while.
+    problems = input_problems(ctx, manifest) if manifest.status == RunState.CREATED else []
     with project.run_lock():
         manifest.reload()
-        return _submit_locked(project, manifest, options or SubmitOptions(), runner, warnings)
+        return _submit_locked(
+            project, manifest, options or SubmitOptions(), runner, warnings, ctx, problems
+        )
 
 
 def _submit_locked(
@@ -154,12 +160,20 @@ def _submit_locked(
     options: SubmitOptions,
     runner: CommandRunner | None,
     warnings: list[str] | None,
+    ctx: SimContext,
+    problems: list[str],
 ) -> str:
     if manifest.status != RunState.CREATED:
         raise UsageError(
             f"{manifest.id} is {manifest.status.value}; only created runs can be "
             "submitted (use `runo retry` for failed/cancelled runs)"
         )
+    if problems and not options.force:
+        raise UsageError(
+            f"{manifest.id}: {'; '.join(problems)}. Fix the input (or submit with --force)"
+        )
+    if problems and warnings is not None:
+        warnings += [f"{manifest.id}: submitted with --force despite: {p}" for p in problems]
     scheduler = project.config.site.scheduler
     is_pbs = scheduler == "pbs"
     if options.group:
@@ -173,7 +187,7 @@ def _submit_locked(
     dependency = dependency_spec(dependency=options.dependency, scheduler=scheduler)
     manifest.job["scheduler"] = scheduler
     manifest.save()
-    job_sh = write_job_for(project, manifest)
+    job_sh = write_job_for(project, manifest, ctx=ctx)
     work = manifest.run_dir.resolve() / "work"
     work.mkdir(exist_ok=True)
     tool = "qsub" if is_pbs else "sbatch"

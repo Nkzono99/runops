@@ -47,11 +47,35 @@ class Adapter:
 | `job_prelude(run_dir) -> list[str]` | job.sh で実行直前に置く shell 行 |
 | `keep_patterns() -> list[str]` | `tidy --purge-work` で残す glob |
 | `extend_inputs(src_run, run_dir, params) -> list[str]` | `runo new --from RUN --continue` の restart 設定 |
+| `continuation_keys() -> list[str]` | 継続で親から変えてよい params の key（fnmatch の型。例 `jobcon.nstep`）。下の「継続」 |
+| `check_inputs(run_dir) -> list[str]` | render 後の入力の問題。`runo new` が warning にし、`runo submit` が投入を拒否する。下の「入力の検査」 |
 | `agent_context_dir() -> Path | None` | 同梱 skill と reference の場所 |
 | `progress(run_dir) -> dict | None` | 進捗 `{"done", "total", "unit", "start"}`。`runo sync` が時刻付きで保存し、速度と残り時間を出す |
 
 `runtime` は `executable`、`package_version`、`exe_hash`、`git_commit`、`git_dirty`、
 `env`、`resolver_mode`、`build_dir` を持ちます。
+
+### 継続
+
+`runo new --from RUN --continue` は `extend_inputs` で restart の設定を書き、manifest に
+`origin.continued = true` と `origin.continue_extra` を残します。`continue_extra` は、親と比べて
+変わった params の key のうち `continuation_keys()` のどの型にも当たらないものです
+（params は `jobcon.nstep`、`species.0.wp` の dotted key に揃えて比べます）。終了時刻や
+checkpoint の key のように、同じ計算を先へ延ばすだけの key を挙げてください。`extend_inputs` が
+自分で書く入力は params に出ないので挙げなくて構いません。
+
+`continue_extra` が空の run を、hubops などは「同じ計算の続き」として扱います。hook が無いと、
+変えた key はすべて `continue_extra` に入ります。物理の値を変えた継続も作れます
+（warning が出て、変えた key が残ります）。
+
+### 入力の検査
+
+`check_inputs(run_dir)` は `run_dir/input/` を読み、そのまま投入すると誤った計算になる問題を
+1 件 1 文字列で返します。入力ファイルどうしの整合（換算前の物理量と換算後の値など）は
+params しか受け取らない `validate_params` では調べられないので、ここで調べます。runops は
+`runo new` の後に呼んで warning を出し、`runo submit` の直前にもう一度呼びます。問題があると
+投入を拒否し、`--force` のときだけ投入します。hook が例外を出したときも問題として扱います。
+外部コマンドを使う場合は、見つからないことを問題として返してください。
 
 ## 公開方法
 
@@ -92,18 +116,5 @@ package 内の配置どおりの `../../references/X.md`、`../../docs/X.md` は
 wheel に含めるには、その directory を package data に入れます。source checkout だけで
 使う場合は、repository 内の path を返しても構いません。
 
-## 既存の EMSES / BEACH adapter
-
-v1 から移植した adapter は `src/runops/legacy_adapters/` にあります。
-entry point が見つからないときの `runo init emses` / `runo init beach` が、project の
-`adapters/` にコピーします。MPIEMSES3D と BEACH の package が entry point を
-公開したら、legacy 版は削除できます。
-
-EMSES の legacy adapter は、元の run の `work/latest/SNAPSHOT1`、次に
-`work/SNAPSHOT1` を探し、新しい run 直下の `SNAPSHOT0` にリンクします。
-native reader はジョブの CWD から `SNAPSHOT0` を読み、`-o work/latest` は出力先だけを
-指定するためです。
-
-既存 project にコピー済みの `adapters/emses.py` は runops の更新だけでは書き換わりません。
-古いコピーが `work/latest/SNAPSHOT0` や `work/SNAPSHOT0` にリンクする場合は、リンク先を
-run 直下へ修正するか、`mpiemses3d-tools` 4.22.1 以降の entry point を使用してください。
+runops 2.12 までの `runo init` が project にコピーした `adapters/emses.py` / `adapters/beach.py`
+は、simulator package の entry point が見つかると使われません。消して構いません。

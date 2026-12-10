@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import fnmatch
 import itertools
 import shutil
 from collections.abc import Iterable
@@ -27,7 +28,7 @@ from runops.case import (
 )
 from runops.errors import RunError, UsageError
 from runops.manifest import MANIFEST_FILE, SCHEMA_VERSION, Manifest
-from runops.ops.common import SimContext, resolve_dest, sim_context
+from runops.ops.common import SimContext, input_problems, resolve_dest, sim_context
 from runops.ops.submit import write_job_for
 from runops.project import ARCHIVE_DIR, SCRATCH_DIR, Project
 from runops.runtime import resolve_runtime
@@ -333,6 +334,13 @@ def create_run(project: Project, request: CreateRequest) -> CreateResult:
         line = _diff("job vs case", dict(case.job), job)
         if line:
             result.changes.append(line)
+    extra = result.manifests[0].continue_extra
+    if source is not None and extra:
+        result.warnings.append(
+            f"{result.manifests[0].id} continues {source.id} but also changes {', '.join(extra)}, "
+            "beyond the adapter's continuation keys; recorded as a continuation with changes "
+            "(origin.continue_extra)"
+        )
     if source is not None and spec.input_changes:
         # Inputs come from the case as it is now, not as it was for the source.
         shown = "; ".join(spec.input_changes[:SHOWN_INPUT_CHANGES])
@@ -477,7 +485,43 @@ def _materialize(
                 for leftover in spec.parent.glob(f".{run_id}*.staging"):
                     shutil.rmtree(leftover, ignore_errors=True)
             raise
+    for m in created:
+        warnings += [f"{m.id}: {p} (submit refuses it until fixed)" for p in input_problems(ctx, m)]
     return CreateResult(created, warnings)
+
+
+def flat_params(value: Any, prefix: str = "") -> dict[str, Any]:
+    """Params as dotted keys: ``jobcon.nstep``, ``species.0.wp``.
+
+    Params come flat (``--set plasma.wc``), as nested tables (``jobcon = {nstep = ...}``) or with
+    ``species[0].wp`` indices; all three come out the same. A list of tables is indexed, any
+    other list is one value.
+    """
+    if isinstance(value, dict):
+        items = [(str(k).replace("[", ".").replace("]", ""), v) for k, v in value.items()]
+    elif isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+        items = [(str(i), v) for i, v in enumerate(value)]
+    else:
+        return {prefix: value}
+    out: dict[str, Any] = {}
+    for key, sub in items:
+        out.update(flat_params(sub, f"{prefix}.{key}" if prefix else key))
+    return out
+
+
+_UNSET = object()
+
+
+def _continuation(
+    ctx: SimContext, parent: dict[str, Any], params: dict[str, Any]
+) -> dict[str, Any]:
+    """``origin`` fields of a ``--continue`` run: the param keys it changes beyond the
+    adapter's ``continuation_keys`` (empty for a plain continuation)."""
+    patterns = [str(p) for p in optional(ctx.adapter, "continuation_keys", []) or []]
+    a, b = flat_params(parent), flat_params(params)
+    changed = sorted(k for k in set(a) | set(b) if a.get(k, _UNSET) != b.get(k, _UNSET))
+    extra = [k for k in changed if not any(fnmatch.fnmatchcase(k, p) for p in patterns)]
+    return {"continued": True, "continue_extra": extra}
 
 
 def _param_warnings(ctx: SimContext, runtime: RuntimeInfo, messages: list[Any]) -> list[str]:
@@ -615,6 +659,11 @@ def _populate(
         "build_dir": runtime.build_dir,
         **{k: v for k, v in provenance.items() if isinstance(v, (str, int, float, bool))},
     }
+    continuation = (
+        _continuation(ctx, source.params, spec.params)
+        if request.continue_run and source is not None
+        else {}
+    )
     data: dict[str, Any] = {
         "schema": SCHEMA_VERSION,
         "run": run,
@@ -625,6 +674,7 @@ def _populate(
             "parent_run": source.id if source else "",
             "case_input_hash": case.input_hash(),
             "created_by": request.created_by,
+            **continuation,
         },
         "simulator": simulator,
         "job": {

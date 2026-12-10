@@ -8,7 +8,6 @@ import socket
 import subprocess
 import sys
 from dataclasses import dataclass, field
-from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -242,7 +241,6 @@ def init_project(
         except RunopsError as exc:
             report.install_failed = True
             report.warnings.append(f"package install failed: {exc}")
-    report.created += add_legacy_adapters(project)
     report.warnings += refresh_agent_files(project)
     report.created += ["AGENTS.md", "CLAUDE.md", ".agents/skills/", ".claude/skills/"]
     if git:
@@ -278,23 +276,6 @@ def start_git(root: Path) -> tuple[bool, list[str]]:
         detail = res.stderr.strip().splitlines()[-1:] or ["unknown error"]
         return True, [f"git repository started, but the first commit failed: {detail[0]}"]
     return True, []
-
-
-LEGACY_ADAPTERS = ("emses", "beach")
-
-
-def add_legacy_adapters(project: Project) -> list[str]:
-    """Place the bundled emses/beach ports when no package provides the adapter yet."""
-    added: list[str] = []
-    for sim in project.config.simulators.values():
-        if sim.adapter not in LEGACY_ADAPTERS or f"adapters/{sim.adapter}.py" in added:
-            continue
-        try:
-            sim_context(project, sim.name)
-        except RunopsError:
-            install_legacy_adapter(project.root, sim.adapter)
-            added.append(f"adapters/{sim.adapter}.py")
-    return added
 
 
 def _pending_specs(project: Project, warnings: list[str]) -> list[str]:
@@ -393,15 +374,6 @@ def update_project(project: Project, *, skills_only: bool = False) -> tuple[list
         installed, warnings = install_packages(project, upgrade=True)
     warnings += refresh_agent_files(project)
     return installed, warnings
-
-
-def install_legacy_adapter(root: Path, name: str) -> Path:
-    """Copy the bundled port of adapter *name* to ``<root>/adapters/<name>.py``."""
-    target = root / "adapters" / f"{name}.py"
-    target.parent.mkdir(exist_ok=True)
-    source = resources.files("runops.legacy_adapters") / f"{name}.py"
-    target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
-    return target
 
 
 # ---- doctor -----------------------------------------------------------

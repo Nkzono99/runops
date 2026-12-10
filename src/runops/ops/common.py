@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from runops.adapters.registry import ResolvedAdapter, resolve_adapter
+from runops.adapters.registry import ResolvedAdapter, optional, resolve_adapter
 from runops.config import SimulatorConfig
 from runops.errors import UsageError
 from runops.manifest import Manifest
@@ -30,6 +30,15 @@ def sim_context(project: Project, sim_name: str) -> SimContext:
 
 def run_sim_context(project: Project, manifest: Manifest) -> SimContext:
     return sim_context(project, str(manifest.section("simulator").get("name", "")))
+
+
+def input_problems(ctx: SimContext, manifest: Manifest) -> list[str]:
+    """What the adapter's ``check_inputs`` finds wrong in the run's rendered inputs (SPEC §8.1)."""
+    try:
+        found = optional(ctx.adapter, "check_inputs", [], manifest.run_dir.resolve()) or []
+    except Exception as exc:  # an adapter bug must not look like a clean input
+        return [f"adapter {ctx.sim.adapter} check_inputs failed: {exc}"]
+    return [str(p) for p in found]
 
 
 def inside(path: Path, parent: Path) -> bool:

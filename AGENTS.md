@@ -45,7 +45,6 @@ src/runops/
   ops/          command ごとの処理（create, submit, sync, listing, tidy, notes, setup, skills, analysis, progress）
   config.py project.py manifest.py case.py runtime.py jobgen.py launchers.py slurm.py util.py
   adapters/     契約（Protocol）、解決順、generic
-  legacy_adapters/  v1 emses / beach の移植（init が project にコピー）
   skills/       project に展開する runops skill（各 60 行以内）
   harness.py    project の AGENTS.md 管理 block
 tests/          受け入れ基準（SPEC §13.2）ごとのテスト、golden/

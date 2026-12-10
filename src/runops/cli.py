@@ -640,6 +640,9 @@ def submit_cmd(
         "--dependency",
         help="Scheduler dependency, e.g. afterok:123 (recorded on the attempt).",
     ),
+    force: bool = typer.Option(
+        False, "--force", help="Submit even when the adapter's input check reports problems."
+    ),
     yes: bool = typer.Option(False, "-y", "--yes"),
     as_json: bool = typer.Option(
         False, "--json", help="Print id, job_id, result, status and error for each run."
@@ -675,7 +678,9 @@ def submit_cmd(
         if len(targets) > 1:
             hours = estimate_core_hours(project, targets)
             _confirm(f"Submit {len(targets)} runs (~{hours:.1f} core-hours)?", yes)
-    options = SubmitOptions(partition=partition, qos=qos, dependency=depends, group=group)
+    options = SubmitOptions(
+        partition=partition, qos=qos, dependency=depends, group=group, force=force
+    )
     results = _submit_each(project, targets, options, quiet=as_json)
     if as_json:
         _print_json([r.__dict__ for r in results])
