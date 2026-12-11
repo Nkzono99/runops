@@ -206,7 +206,7 @@ project の保守（設定、package、build）:
 
 | command | 動作 |
 |---|---|
-| `runo init [SIM...] [--site kudpc\|grand\|standard] [--no-install] [--no-git] [-y]` | project を作る。git repository の外なら `git init` して最初の commit を作る（`--no-git` で行わない）。`SIM` は `emses` や `name=package-spec`。端末から引数なしで実行すると site と simulator を尋ねる。`--site` の既定はホスト名から推定（KUDPC は `kudpc`、GRAND は `grand`） |
+| `runo init [SIM...] [--site kudpc\|grand\|standard] [--no-install] [--no-git] [-y]` | project を作る。git repository の外なら `git init` して最初の commit を作る（`--no-git` で行わない）。`SIM` は `emses` や `name=package-spec`。package と実行ファイル名は [simulator の索引](https://github.com/Nkzono99/runops-index)から読む（`RUNOPS_INDEX` で別の索引や手元の checkout を指せる）。索引で package が実行ファイルを含まない simulator（EMSES、GRAIN、DRIFT）は `resolver_mode = "local_executable"` になり、build した実行ファイルを指定するよう案内が出る。端末から引数なしで実行すると site と simulator を尋ねる。`--site` の既定はホスト名から推定（KUDPC は `kudpc`、GRAND は `grand`） |
 | `runo doctor [--json]` | 設定、adapter の解決経路、`.venv` に無い package、executable、sbatch、skill の鮮度とリンク切れを点検 |
 | `runo update [--skills-only] [-y]` | simulator package を更新し skill と AGENTS.md の管理 block を再生成。`package` を指定した simulator でも、adapter の `pip_packages()` にある他の package（emses の emout など）が `.venv` に無ければ入れる |
 | `runo build SIM [--force]` | `local_source` の simulator を build |

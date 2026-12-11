@@ -16,12 +16,17 @@ from runops.project import Project
 from runops.util import load_toml
 
 
-def test_init_camphor_preset(tmp_path: Path) -> None:
+def test_init_camphor_preset(tmp_path: Path, local_index: Path) -> None:
+    from .conftest import index_entry
+
+    index_entry(
+        local_index, "emses", "mpiemses3d-tools>=4.29.0", "mpiemses3D", ships_executable=False
+    )
     root = tmp_path / "p"
     init_project(root, ["emses", "mysim=mysim-pkg"], site="camphor", install=False)
     config = load_toml(root / "runops.toml")
     assert config["site"]["resource_style"] == "rsc"
-    assert config["simulators"]["emses"]["package"].startswith("MPIEMSES3D")
+    assert config["simulators"]["emses"]["package"] == "mpiemses3d-tools>=4.29.0"
     assert config["simulators"]["emses"]["modules"][0].startswith("hdf5/")
     assert config["simulators"]["mysim"]["package"] == "mysim-pkg"
     for name in ("LOG.md", "notes/README.md", ".gitignore", "AGENTS.md", "CLAUDE.md"):
@@ -289,9 +294,13 @@ def test_init_install_needs_yes_off_terminal(
 
 
 def test_init_finishes_when_install_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli, local_index: Path
 ) -> None:  # type: ignore[no-untyped-def]
     from runops.errors import RunError
+
+    from .conftest import index_entry
+
+    index_entry(local_index, "beach", "beach-bem>=4.6.1", "beach")
 
     def failing_install(project, *, upgrade):  # type: ignore[no-untyped-def]
         raise RunError("package install failed:\nerror: fpm not found")
@@ -309,7 +318,10 @@ def test_init_finishes_when_install_fails(
         ".agents/skills/runops-maintain/SKILL.md",
     ):
         assert (tmp_path / name).exists(), name
-    assert load_toml(tmp_path / "runops.toml")["simulators"]["beach"]["package"] == "beach-bem>=3.0"
+    assert (
+        load_toml(tmp_path / "runops.toml")["simulators"]["beach"]["package"] == "beach-bem>=4.6.1"
+    )
+    assert "BEACH from the simulator index (tested)" in res.out
     assert not (tmp_path / "adapters").exists()  # `runo update` installs the adapter's package
 
 
@@ -349,6 +361,9 @@ class Adapter:
 """
 
 
+EMSES_GIT = "MPIEMSES3D @ git+https://github.com/CS12-Laboratory/MPIEMSES3D.git"
+
+
 class FakePip:
     """Stands in for `uv venv` / `pip install`: records specs and writes dist-info."""
 
@@ -377,11 +392,11 @@ class FakePip:
         self.installs.append([*(["--upgrade"] if "--upgrade" in args else []), *specs])
         for spec in specs:
             name = requirement_name(spec)
-            info = self.site / f"{name}-1.0.dist-info"
+            info = self.site / f"{name.replace('-', '_')}-1.0.dist-info"
             info.mkdir(exist_ok=True)
             (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n")
-            if name == "mpiemses3d":  # the simulator package brings the adapter
-                packages = [spec, "emout"]
+            if name in ("mpiemses3d", "mpiemses3d-tools"):  # either package brings the adapter
+                packages = [EMSES_GIT, "emout"]
                 write_dist(self.site, "emses", SIM_ADAPTER.format(name="emses", packages=packages))
             if name == "beach-bem":
                 packages = ["beach-bem"]
@@ -390,17 +405,30 @@ class FakePip:
 
 
 def test_emses_install_brings_the_adapters_other_packages(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli, local_index: Path
 ) -> None:  # type: ignore[no-untyped-def]
-    from runops.ops.setup import KNOWN_PACKAGES, update_project
+    from runops.ops.setup import update_project
 
+    from .conftest import index_entry
+
+    package = "mpiemses3d-tools>=4.29.0"
+    index_entry(
+        local_index, "emses", package, "mpiemses3D", ships_executable=False, access="private"
+    )
     root = tmp_path / "emses-proj"
     pip = FakePip(root)
     monkeypatch.setattr("runops.ops.setup.subprocess.run", pip)
     report = init_project(root, ["emses"], install=True, git=False)
-    package = KNOWN_PACKAGES["emses"]
-    # runops.toml names the simulator package; the adapter it brings also wants emout.
-    assert load_toml(root / "runops.toml")["simulators"]["emses"]["package"] == package
+    sim = load_toml(root / "runops.toml")["simulators"]["emses"]
+    # the index names the adapter package; mpiemses3D is built, not installed by it
+    assert (sim["package"], sim["executable"], sim["resolver_mode"]) == (
+        package,
+        "mpiemses3D",
+        "local_executable",
+    )
+    assert any("does not install mpiemses3D" in w for w in report.warnings)
+    assert report.index == ["emses: EMSES from the simulator index (tested, source private)"]
+    # the adapter also wants emout; the simulator it lists by URL is what package replaces
     assert pip.installs == [[package], ["emout"]]
     assert report.installed == [package, "emout"]
     assert (pip.site / "emout-1.0.dist-info").is_dir()
@@ -423,34 +451,59 @@ def test_emses_install_brings_the_adapters_other_packages(
     assert pip.installs == [["--upgrade", package]]
 
 
-def test_a_package_replaces_the_simulator_the_adapter_names_by_url() -> None:
-    # 2026-12-11: a project that installs only the adapter package (mpiemses3d-tools) and runs
-    # its own build must not get the simulator package the adapter lists by URL; emout still comes
-    from types import SimpleNamespace
+def test_beach_install_is_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, local_index: Path
+) -> None:
+    from .conftest import index_entry
 
-    from runops.runtime import companion_specs
-
-    adapter = SimpleNamespace(
-        pip_packages=lambda: [
-            "MPIEMSES3D @ git+https://github.com/CS12-Laboratory/MPIEMSES3D.git",
-            "emout",
-        ]
-    )
-    for package in ("mpiemses3d-tools>=4.29.0", "MPIEMSES3D @ git+https://example.org/fork.git"):
-        sim = SimpleNamespace(package=package)
-        assert companion_specs(sim, adapter) == ["emout"]  # type: ignore[arg-type]
-    assert companion_specs(SimpleNamespace(package=""), adapter) == []  # type: ignore[arg-type]
-
-
-def test_beach_install_is_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from runops.ops.setup import KNOWN_PACKAGES
-
+    index_entry(local_index, "beach", "beach-bem>=4.6.1", "beach")
     root = tmp_path / "beach-proj"
     pip = FakePip(root)
     monkeypatch.setattr("runops.ops.setup.subprocess.run", pip)
     report = init_project(root, ["beach"], install=True, git=False)
-    assert pip.installs == [[KNOWN_PACKAGES["beach"]]]
-    assert report.installed == [KNOWN_PACKAGES["beach"]]
+    sim = load_toml(root / "runops.toml")["simulators"]["beach"]
+    assert (sim["resolver_mode"], sim["executable"]) == ("package", "beach")
+    assert pip.installs == [["beach-bem>=4.6.1"]]
+    assert report.installed == ["beach-bem>=4.6.1"]
+    assert report.warnings == []
+
+
+def test_init_takes_the_executable_from_the_index(
+    tmp_path: Path, local_index: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 2026-12-10: `runo init drift=...` wrote executable = "drift", the Python CLI, not drift-sim
+    from .conftest import index_entry
+
+    drift = "drift-simulator @ git+https://github.com/Nkzono99/DRIFT@v0.2.0"
+    index_entry(
+        local_index, "drift", drift, "drift-sim", ships_executable=False, level="experimental"
+    )
+    for args, mode in (
+        (["drift"], "local_executable"),
+        ([f"drift={drift}"], "local_executable"),
+        # another distribution than the index names: the index cannot say what it installs
+        (["drift=my-drift-fork"], "package"),
+    ):
+        root = tmp_path / f"p{len(list(tmp_path.iterdir()))}"
+        report = init_project(root, args, install=False, git=False)
+        sim = load_toml(root / "runops.toml")["simulators"]["drift"]
+        assert sim["executable"] == "drift-sim"
+        assert sim["resolver_mode"] == mode
+        assert report.index == ["drift: DRIFT from the simulator index (experimental)"]
+
+    root = tmp_path / "unknown"
+    report = init_project(root, ["mysim"], install=False, git=False)
+    sim = load_toml(root / "runops.toml")["simulators"]["mysim"]
+    assert (sim["executable"], sim.get("package")) == ("mysim", None)
+    assert any("not in the simulator index" in w for w in report.warnings)
+    assert report.index == []
+
+    # an index that cannot be read is a warning, not a failure
+    monkeypatch.setenv("RUNOPS_INDEX", "http://127.0.0.1:9/index")
+    root = tmp_path / "offline"
+    report = init_project(root, ["drift"], install=False, git=False)
+    assert load_toml(root / "runops.toml")["simulators"]["drift"]["executable"] == "drift"
+    assert any("could not read the simulator index" in w for w in report.warnings)
 
 
 def test_help_groups_everyday_commands_before_maintenance(cli) -> None:  # type: ignore[no-untyped-def]

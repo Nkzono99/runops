@@ -32,6 +32,35 @@ name = "a"
 """
 
 
+@pytest.fixture(autouse=True)
+def local_index(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An empty simulator index on disk, so that no test reads the network one."""
+    root = tmp_path_factory.mktemp("index")
+    (root / "simulators").mkdir()
+    monkeypatch.setenv("RUNOPS_INDEX", str(root))
+    return root
+
+
+def index_entry(
+    root: Path,
+    name: str,
+    package: str,
+    executable: str,
+    *,
+    ships_executable: bool = True,
+    level: str = "tested",
+    access: str = "public",
+) -> None:
+    """Write simulators/<name>.toml in the shape of the runops-index repository."""
+    (root / "simulators" / f"{name}.toml").write_text(
+        f'name = "{name}"\ntitle = "{name.upper()}"\naccess = "{access}"\n'
+        f'docs = "https://example.org/{name}"\n[adapter]\npackage = "{package}"\n'
+        f'executable = "{executable}"\nships_executable = {str(ships_executable).lower()}\n'
+        f'[verification]\nlevel = "{level}"\n',
+        encoding="utf-8",
+    )
+
+
 @dataclass
 class FakeSlurm:
     """Records commands; job states are set per job id."""

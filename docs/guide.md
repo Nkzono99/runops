@@ -346,7 +346,7 @@ directory 指定で group の全 run を archive すると、その `_analysis/`
 | やりたいこと | 頼み方の例 | 裏のコマンド |
 |---|---|---|
 | 状態を点検する | runops の環境を点検して | `runo doctor` |
-| package の simulator を足す | BEACH も使えるようにして | `runops.toml` に追記、`runo update -y` |
+| package の simulator を足す | BEACH も使えるようにして | [索引](https://github.com/Nkzono99/runops-index/blob/main/INDEX.md)の package を `runops.toml` に追記、`runo update -y` |
 | 手元で改造した版を足す | ~/BEACH-dev をビルドして、別の simulator として登録して | `resolver_mode = "local_source"`、`runo build NAME` |
 | 自作プログラムを使う | ./run.sh を simulator として登録して | `adapter = "generic"`、`command = "./run.sh"` |
 | 更新する | runops と simulator を最新にして | `uv tool upgrade runops`、`runo update -y` |
