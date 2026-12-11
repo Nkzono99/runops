@@ -33,13 +33,7 @@ from runops.runtime import (
     resolve_runtime,
     venv_version,
 )
-
-# Package specs for simulators whose adapter lives in their own package.
-KNOWN_PACKAGES = {
-    "emses": "MPIEMSES3D @ git+https://github.com/CS12-Laboratory/MPIEMSES3D.git",
-    "beach": "beach-bem>=3.0",  # 3.0 ships the runops adapter and skills
-}
-KNOWN_EXECUTABLES = {"emses": "mpiemses3D", "beach": "beach"}
+from runops.simindex import INDEX_PAGE, IndexEntry, lookup
 
 SITE_PRESETS: dict[str, dict[str, Any]] = {
     "kudpc": {
@@ -153,6 +147,7 @@ class InitReport:
     created: list[str] = field(default_factory=list)
     installed: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    index: list[str] = field(default_factory=list)  # what the simulator index said, per simulator
 
 
 def parse_sim_arg(arg: str) -> tuple[str, str]:
@@ -188,11 +183,7 @@ def init_project(
         if sim_name == "generic":
             entry.update({"resolver_mode": "local_executable", "command": "./run.sh"})
         else:
-            entry["resolver_mode"] = "package"
-            package = spec or KNOWN_PACKAGES.get(sim_name, "")
-            if package:
-                entry["package"] = package
-            entry["executable"] = KNOWN_EXECUTABLES.get(sim_name, sim_name)
+            entry.update(_from_index(sim_name, spec, report))
             modules = preset.get("simulator_modules", {}).get(sim_name)
             if modules:
                 entry["modules"] = list(modules)
@@ -247,6 +238,51 @@ def init_project(
         report.git_started, git_warnings = start_git(root)
         report.warnings += git_warnings
     return report
+
+
+def _from_index(name: str, spec: str, report: InitReport) -> dict[str, Any]:
+    """The package, executable and resolver mode of simulator *name*, from the index.
+
+    *spec* (``name=spec``) replaces the index's package. The index says whether its
+    package installs the executable; when it does not (the adapter alone, the simulator
+    built from source), the entry is a ``local_executable`` to point at that build.
+    """
+    found, problem = lookup(name)
+    if problem:
+        report.warnings.append(
+            f"{name}: could not read the simulator index ({problem}); "
+            f"give its package as {name}=SPEC if it has one"
+        )
+    elif found is None and not spec:
+        report.warnings.append(
+            f"{name}: not in the simulator index ({INDEX_PAGE}); give its package as "
+            f"{name}=SPEC, or put an adapter in adapters/{name}.py"
+        )
+    package = spec or (found.package if found else "")
+    entry: dict[str, Any] = {"resolver_mode": "package"}
+    if package:
+        entry["package"] = package
+    entry["executable"] = (found.executable if found else "") or name
+    if found is None:
+        return entry
+    report.index.append(_index_line(found))
+    same_package = not spec or (
+        bool(requirement_name(spec)) and requirement_name(spec) == requirement_name(found.package)
+    )
+    if same_package and not found.ships_executable:
+        entry["resolver_mode"] = "local_executable"
+        report.warnings.append(
+            f"{name}: {package} does not install {entry['executable']}; build it and set "
+            f"[simulators.{name}].executable to its path, or use resolver_mode = "
+            f'"local_source" ({found.docs or INDEX_PAGE})'
+        )
+    return entry
+
+
+def _index_line(found: IndexEntry) -> str:
+    level = found.level or "level not given"
+    access = "" if found.access in ("", "public") else f", source {found.access}"
+    return f"{found.name}: {found.title} from the simulator index ({level}{access})"
 
 
 def start_git(root: Path) -> tuple[bool, list[str]]:

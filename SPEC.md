@@ -568,7 +568,7 @@ Organize（`pin`、`archive`、`mv`、`restore`、`delete`、`tidy`）、Project
 
 | command | 効果 |
 |---|---|
-| `runo init [SIM...] [--site kudpc\|grand\|standard] [--no-install] [--no-git] [-y]` | `runops.toml`、`cases/`、`runs/`、`LOG.md`、`AGENTS.md`、`.venv` を作る。git repository の外なら `git init`（branch `main`）して、作ったものを最初の commit（`runo init`）にする（`--no-git` で行わない）。SIM ごとに adapter package を `.venv` に install し、skill を展開する（§8）。端末から引数なしで実行すると site と simulator を尋ねる。`--site` が無ければ host 名から推定する（KUDPC のログインノードなら `kudpc`） |
+| `runo init [SIM...] [--site kudpc\|grand\|standard] [--no-install] [--no-git] [-y]` | `runops.toml`、`cases/`、`runs/`、`LOG.md`、`AGENTS.md`、`.venv` を作る。git repository の外なら `git init`（branch `main`）して、作ったものを最初の commit（`runo init`）にする（`--no-git` で行わない）。SIM（`name` か `name=package-spec`）ごとに、package・実行ファイル名・resolver を simulator の索引（§8.6）から決めて `runops.toml` に書き、adapter package を `.venv` に install し、skill を展開する（§8）。端末から引数なしで実行すると site と simulator を尋ねる。`--site` が無ければ host 名から推定する（KUDPC のログインノードなら `kudpc`） |
 | `runo doctor [--json]` | `runops.toml` の妥当性、adapter の import 可否、`.venv` に無い package（§4）、executable の存在、scheduler コマンドの有無、skill の鮮度を検査 |
 | `runo update [--skills-only] [-y]` | adapter package を upgrade し、skill を再展開する |
 | `runo build SIM [--force]` | `local_source` simulator を `.runops/build/` に build する（§4.1） |
@@ -833,6 +833,24 @@ v1 の `emses` / `beach` adapter は、v2 契約に移植した版を 2.12 ま�
 MPIEMSES3D（`mpiemses3d-tools`）と BEACH（`beach-bem` 3.0 以降）が entry point を出したので削除した。
 project にコピー済みの `adapters/emses.py` / `adapters/beach.py` は、entry point が見つかると
 使われない（解決順 1 が優先）ので、ユーザーが消せばよい。
+
+### 8.6 simulator の索引
+
+`runo init NAME` は simulator ごとの事実（adapter を含む package、実行ファイル名、package を入れると
+実行ファイルも入るか、検証の段階）を runops に持たず、索引 [Nkzono99/runops-index](https://github.com/Nkzono99/runops-index)
+の `simulators/NAME.toml` から読む（`src/runops/simindex.py`）。索引に足した simulator は runops の
+リリースなしに `init` で使える。
+
+- 読み先は `https://raw.githubusercontent.com/Nkzono99/runops-index/main`。環境変数 `RUNOPS_INDEX` で
+  別の URL か、手元の checkout の directory を指せる（試験は空の directory を指す）。
+- `[adapter].package` を `package` に、`[adapter].executable` を `executable` に書く。`NAME=SPEC` の SPEC は
+  package に代わり、実行ファイル名は索引から取る。
+- `[adapter].ships_executable = false`（adapter だけの package、本体は source から build）で、SPEC が無いか
+  索引と同じ distribution のときは `resolver_mode = "local_executable"` を書き、build した実行ファイルの
+  path か `local_source` を指定するよう warning で案内する。それ以外は `package`。
+- 索引の段階（`experimental` / `tested` / `validated`）と、source が public でないことを 1 行で示す。
+- 索引に無い NAME（SPEC も無い）は warning を出し、実行ファイル名に NAME を書く（project 内の adapter 用）。
+  索引を読めない（network、壊れた項目）ときも warning にとどめ、project は作る。
 
 ---
 
@@ -1109,6 +1127,7 @@ v2 の文書は次の 4 ファイルだけにする。
 | 進捗と系列配置 2.5.0（2026-10-23） | adapter に任意の `progress()`、`sync` が時刻付き観測を保存し速度・残り時間を要約（§6.4）。`new --from` の既定置き場所を元 run と同じ directory に。agent context の `docs/` も展開 | 速度比較のために agent が時刻付き batch 観測を手で保存し、再開点や終了後の待ちを毎回補正していた（4 回）。継続世代が case 直下に並び、同じ計算の系列を見分けにくかった。skill が package の `docs/` を参照していたが展開されていなかった。進捗の解析は simulator 固有なので adapter が持ち、runops は保存と表示だけにする |
 | 横断の状態確認 2.7.0（2026-10-30） | `list` / `status` に `--brief`、`context` に全 active run の `active`、progress 要約に `last_change_at` と `stalled_hours`（§6.4、§7.1、§7.3） | hub で 4 project の active run を集めるのに `recent_runs` 5 件では足りず、全 `params` 付きの `list --json` は shell 引数長を超えた（3 回）。進捗が 6 時間止まった run を 49% と報告した。新しい command は足さず、既存の summary を小さくし、観測から止まりを出す |
 | FEEDBACK 棚卸し 2.4.0（2026-10-23） | `--job k=v` と `new --from` の `[job]` 継承、created の archive / restore、archived scratch を期限削除しない、展開 skill の references 参照の書き換えと `doctor` のリンク検査、adapter warning への版の併記、生成 AGENTS.md に解析環境の置き場所 | hub の FEEDBACK で、資源変更のための case 編集（3 回）、置換済み draft を archive できず helper で迂回（2 回）、保管目的の archive が期限削除される、skill から reference に辿れない、新版の正規キーが誤記に見える、解析依存の置き場所が project ごとに違う、が記録された。いずれも既存 command の拡張で、command 数は増やさない |
+| simulator の索引（2026-12-11） | `runo init NAME` の package・実行ファイル名・resolver を runops 内の表（`KNOWN_PACKAGES`、`KNOWN_EXECUTABLES`）でなく、索引 Nkzono99/runops-index を init のときに読んで決める（§8.6）。読めなければ warning で続ける。EMSES は adapter だけの `mpiemses3d-tools` を入れ、本体は build する | 表は EMSES と BEACH しか持たず、`runo init drift` / `grain` が実行ファイルに Python の CLI（`drift`、`grain`）を書いた。simulator の事実は adapter と索引に置き、runops は持たない（2026-12-10 の分担）。同梱の写しは索引の更新に runops のリリースが要るので採らない（ユーザーの選択） |
 | FEEDBACK 棚卸し 2.9.0（2026-11-12） | `case new --from` が `--simulator` を反映し有効な simulator を表示する。端末でない出力では表の cell を切らない。squeue の reason を `pending_reason`、投入時の依存を attempt の `dependency` に残して表と JSON に出し、`submit --dependency` で Slurm の依存指定を広げる。`submit` と `--submit` は 1 run の失敗で止まらず、未受理の run を要約し、`submit --json` が受理・未受理・受理不明を返す。継続 run の進捗に今回の区間の割合（`attempt_fraction`）を併記する。`tidy` の `unused-build` から pinned run の build と simulator の現在の build を外す。`list` は submitted / running の scratch run を既定で出す。`new` / `sweep` は run にコピーしない case 内の directory を 1 行で示す。`package` を指定した simulator でも adapter の `pip_packages()` の他の package（emses の emout）を入れ、`doctor` が欠落を示す | case を複製して改造 build を使うつもりが元の binary で走った（2 回）。pipe で run id が `R20261111…` と欠けた。`QOSGrpCpuLimit` や前段 job の失敗による `DependencyNeverSatisfied` で止まった run が、台帳では理由の無い submitted だった（複数 project で繰り返し）。前段の検査 job に `afterany` で結ぶ手段が無かった。一括投入の一部失敗で、どれが created のままかを manifest から読み直していた。継続 run の 74% が今回の job の進み具合と読み違えられた。保存のため pin した archived run の旧 build と、run を作る前の現行 build が削除候補に挙がった。実行中の smoke run が `list` に出ず、横断の状態表から漏れた。case の下位 directory に置いた配置表が run に入らず、気づかれなかった。`init emses` が書く `package` が adapter の `pip_packages()` を読ませず、emses project の `.venv` に解析 package（emout）が入らなかった（3 回）。runops 側に emses 用の一覧を持たず、adapter の契約で解く。command は増やさない |
 | `runo` と直接の `sbatch` の範囲（2026-11-12） | 管理 run の作成・投入・取消・再試行は `runo`（二重投入の防止、job id と attempt の記録、状態更新）。run の外の準備・検査・解析 job は project 内の script を承認範囲で `sbatch` し、対象 run・目的・job id・資源・依存・結果の場所を記録する。run がそれに依存するときは `runo submit --dependency`（または `--afterok`）で結び、依存先を台帳に残す。本文は生成 AGENTS.md（§10）、skill は参照。job / DAG / campaign の entity は足さない | 利用痕跡（401 run 中、runo の投入記録が無いのは移行分だけ）では simulation の run は `runo submit` で投入され、直接の `sbatch` は入力照合・cache 準備・出力検査・解析・文書同期だった。`runops-analyze` が解析 job の `sbatch` を指示する一方、2026-10-21 の決定は生の `sbatch` を禁じる書き方で、範囲が食い違っていた。解析を generic adapter の run にすると描画ごとに case と run が増える |
 | 常用と保守の案内（2026-11-12） | `runo --help` を typer の `rich_help_panel` で 4 panel に分け、生成 AGENTS.md と `runops-reference` の表を常用（作成と投入、監視、整理）と保守（`init`、`doctor`、`update`、`build`）に分ける。command は削らない | 利用痕跡では作成・投入・監視・復旧・保管が常用で、保守の command は project の準備と更新のときだけ使われていた。常に読む案内を常用の command に寄せる |

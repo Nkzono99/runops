@@ -30,7 +30,8 @@ runo init
 ```
 
 `runo init` は計算機の種類と使う simulator を尋ねます。計算機はホスト名から推定するので、
-京大スパコンのログインノードなら Enter で進めます。できた directory で Codex か Claude Code を
+京大スパコンのログインノードなら Enter で進めます。使える simulator と、それぞれの検証の程度は
+[simulator の索引](https://github.com/Nkzono99/runops-index/blob/main/INDEX.md)にあります。できた directory で Codex か Claude Code を
 起動して、調べたいことを話しかけてください。設定を後から変えたいときも、エージェントに伝えれば
 `runops.toml` を書き換えます。
 

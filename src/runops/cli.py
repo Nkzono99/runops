@@ -165,7 +165,9 @@ def _resolve(project: Project, refs: list[str]) -> list[Manifest]:
 @app.command(rich_help_panel=MAINTAIN)
 def init(
     sims: Optional[list[str]] = typer.Argument(
-        None, help="Simulators: NAME or NAME=package-spec (e.g. emses, beach, generic)."
+        None,
+        help="Simulators: NAME (looked up in the simulator index) or NAME=package-spec "
+        "(e.g. emses, beach, grain, drift, generic).",
     ),
     site: str = typer.Option(
         "",
@@ -193,7 +195,7 @@ def init(
     if not sims and not site and not yes and sys.stdin.isatty():
         site = _prompt_site(detect_site(), hostname())
         answer = typer.prompt(
-            "Simulators, comma-separated (emses, beach, generic; empty for none)",
+            "Simulators, comma-separated (e.g. emses, beach, drift, generic; empty for none)",
             default="",
             show_default=False,
         )
@@ -211,6 +213,8 @@ def init(
         )
     elif not install and not no_install:
         out.print("packages not installed; ask your agent or run `runo update` later")
+    for line in report.index:
+        out.print(line, markup=False)
     for item in report.created:
         out.print(f"created {item}")
     for spec in report.installed:
