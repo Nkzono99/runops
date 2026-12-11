@@ -79,6 +79,7 @@ def adapter_sources(project: Project, warnings: list[str]) -> list[SkillSource]:
 
 def deploy(project: Project, sources: list[SkillSource]) -> DeployReport:
     report = DeployReport()
+    _remove_orphans(project, report)
     lock_entries: list[dict[str, Any]] = []
     for source in sources:
         names = set(source.skills)
@@ -122,6 +123,26 @@ def deploy(project: Project, sources: list[SkillSource]) -> DeployReport:
             )
     dump_toml(project.state_dir / LOCK_FILE, {"skills": lock_entries})
     return report
+
+
+def _remove_orphans(project: Project, report: DeployReport) -> None:
+    """Remove skills deployed for an adapter that no simulator of the project uses any more.
+
+    A source still named in runops.toml keeps its skills even when its adapter fails to
+    resolve this time (a broken ``.venv``); only the adapter's own deploy replaces them.
+    """
+    configured = {"runops"} | {sim.adapter for sim in project.config.simulators.values()}
+    for root_rel in SKILL_ROOTS:
+        root = project.root / root_rel
+        if not root.is_dir():
+            continue
+        for existing in sorted(root.iterdir()):
+            marker = existing / MARKER
+            if existing.is_symlink() or not marker.is_file():
+                continue
+            if _marker_source(marker) not in configured:
+                shutil.rmtree(existing)
+                report.removed.append(f"{root_rel}/{existing.name}")
 
 
 def read_lock(project: Project) -> list[dict[str, Any]]:

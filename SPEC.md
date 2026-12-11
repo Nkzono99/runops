@@ -784,6 +784,9 @@ runops は `init` と `update` で次を行う。
    `../<adapter>-docs/` に書き換える。
 3. 展開先には `.managed-by-runops` marker を置く。marker のある directory は
    `update` 時に **無条件で上書き** する。marker の無い同名 directory は触らず warning。
+   marker の source が runops でも `runops.toml` のどの simulator の adapter でもない directory
+   （simulator を別の adapter に替えた後に残ったもの）は削除する。adapter を今回読めなかっただけの
+   source（`.venv` が壊れているなど）の directory は残す。
 4. `.runops/skills.lock` に adapter 名、package version、展開した directory、content hash を記録する。
 
 `doctor` は lock の package version と現在 install されている version を比較し、

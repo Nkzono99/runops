@@ -102,6 +102,39 @@ def test_init_deploys_adapter_skills_and_update(
     assert "run `runo update --skills-only`" not in cli("doctor").out
 
 
+def test_update_removes_skills_of_adapters_the_project_no_longer_uses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli
+) -> None:  # type: ignore[no-untyped-def]
+    # 2026-12-11: switching simulators from a project-local adapter back to the package's
+    # adapter left that adapter's <name>-references and <name>-docs skills behind
+    root = tmp_path / "proj"
+    root.mkdir()
+    _install_dummy(root, "1.0", "---\nname: input-review\ndescription: v1\n---\nv1\n")
+    init_project(root, ["dummy=dummy-pkg"], install=False)
+    monkeypatch.chdir(root)
+    config = root / "runops.toml"
+    config.write_text(
+        config.read_text()
+        + '\n[simulators.broken]\nadapter = "broken"\nresolver_mode = "package"\n'
+    )
+    for base in (".agents/skills", ".claude/skills"):
+        for name, source in (("old-references", "old"), ("broken-docs", "broken")):
+            (root / base / name).mkdir()
+            (root / base / name / ".managed-by-runops").write_text(f'source = "{source}"\n')
+        (root / base / "my-notes").mkdir()
+        (root / base / "my-notes/SKILL.md").write_text("mine\n")
+
+    res = cli("update", "--skills-only")
+    assert res.code == 0, res.err
+    for base in (".agents/skills", ".claude/skills"):
+        assert not (root / base / "old-references").exists()
+        # still configured, only failing to resolve now: its skills stay
+        assert (root / base / "broken-docs/.managed-by-runops").is_file()
+        assert (root / base / "my-notes/SKILL.md").is_file()
+        assert (root / base / "dummy-input-review/SKILL.md").is_file()
+        assert (root / base / "runops-create-run/SKILL.md").is_file()
+
+
 def test_runops_skills_are_short() -> None:
     root = Path(__file__).parents[1] / "src/runops/skills"
     names = sorted(p.name for p in root.iterdir() if p.is_dir())
