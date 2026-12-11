@@ -225,7 +225,9 @@ label_max_length = 48             # run 名の自動ラベルの最大文字数�
 - `simulators.<name>.package` は省略可。省略時は adapter の `pip_packages()` を使う。
   指定時は simulator 自身の導入にそちらが優先（ユーザーが fork や pin を使えるようにする）。
   そのときも adapter の `pip_packages()` のうち `package` と名前の違う package（解析 package など。
-  名前の読めない spec は除く）は、`.venv` に無ければ `init` / `update` が入れる。入っているものは
+  名前の読めない spec と、`name @ url` の直接参照は除く）は、`.venv` に無ければ `init` / `update` が入れる。
+  直接参照は adapter が既定で入れる simulator 自身（`MPIEMSES3D @ git+…`）で、`package` が adapter だけの
+  package（`mpiemses3d-tools`）のときも `package` がそれに代わる。入っているものは
   `update` でも上げない。新しい project では `package` を入れた後に adapter が見つかるので、
   その後にもう 1 回 install する。`doctor` は `.venv` があるとき、これらの欠落を warning にする。
 - 同じ `adapter` を持つ `[simulators.*]` を複数定義してよい（patched build や

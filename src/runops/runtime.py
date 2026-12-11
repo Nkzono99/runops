@@ -32,6 +32,9 @@ def companion_specs(sim: SimulatorConfig, adapter: Any) -> list[str]:
     ``package`` pins how the simulator itself is installed; the adapter may list other
     packages its project needs, such as an analysis library, and those still belong in
     ``.venv``. Specs without a readable name are left out: they could be the simulator.
+    So are direct references (``name @ url``): that is how an adapter names the simulator
+    it installs by default (``MPIEMSES3D @ git+...`` beside ``emout``), and ``package``
+    replaces it, also when ``package`` is the adapter's own package.
     """
     if not sim.package:
         return []
@@ -39,7 +42,7 @@ def companion_specs(sim: SimulatorConfig, adapter: Any) -> list[str]:
     out = []
     for spec in optional(adapter, "pip_packages", []) or []:
         name = requirement_name(str(spec))
-        if name and name != own:
+        if name and name != own and not is_direct_reference(str(spec)):
             out.append(str(spec))
     return out
 
@@ -50,6 +53,14 @@ def requirement_name(spec: str) -> str:
         return canonicalize_name(Requirement(spec).name)
     except InvalidRequirement:
         return ""
+
+
+def is_direct_reference(spec: str) -> bool:
+    """True for a pip spec that names its source (``name @ git+https://...``)."""
+    try:
+        return bool(Requirement(spec).url)
+    except InvalidRequirement:
+        return False
 
 
 def venv_version(project: Project, name: str) -> str:

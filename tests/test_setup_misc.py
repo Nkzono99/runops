@@ -423,6 +423,25 @@ def test_emses_install_brings_the_adapters_other_packages(
     assert pip.installs == [["--upgrade", package]]
 
 
+def test_a_package_replaces_the_simulator_the_adapter_names_by_url() -> None:
+    # 2026-12-11: a project that installs only the adapter package (mpiemses3d-tools) and runs
+    # its own build must not get the simulator package the adapter lists by URL; emout still comes
+    from types import SimpleNamespace
+
+    from runops.runtime import companion_specs
+
+    adapter = SimpleNamespace(
+        pip_packages=lambda: [
+            "MPIEMSES3D @ git+https://github.com/CS12-Laboratory/MPIEMSES3D.git",
+            "emout",
+        ]
+    )
+    for package in ("mpiemses3d-tools>=4.29.0", "MPIEMSES3D @ git+https://example.org/fork.git"):
+        sim = SimpleNamespace(package=package)
+        assert companion_specs(sim, adapter) == ["emout"]  # type: ignore[arg-type]
+    assert companion_specs(SimpleNamespace(package=""), adapter) == []  # type: ignore[arg-type]
+
+
 def test_beach_install_is_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from runops.ops.setup import KNOWN_PACKAGES
 
