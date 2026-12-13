@@ -12,7 +12,7 @@ runops v2 の開発者向け入口。仕様と決定事項は [SPEC.md](SPEC.md)
 
 | 内容 | ファイル |
 |---|---|
-| 層、不変条件、filesystem と adapter の扱い | [.claude/rules/architecture.md](.claude/rules/architecture.md) |
+| 層、不変条件、filesystem と adapter の扱い、互換性 | [.claude/rules/architecture.md](.claude/rules/architecture.md) |
 | 品質ゲート、コーディング、テスト、Git、リリース | [.claude/rules/dev-workflow.md](.claude/rules/dev-workflow.md) |
 | Lustre、metadata cache、project ローカル adapter、typer、ログインノードでの実行 | [.claude/rules/gotchas.md](.claude/rules/gotchas.md) |
 

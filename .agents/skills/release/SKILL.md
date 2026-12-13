@@ -1,6 +1,6 @@
 ---
 name: release
-description: "Prepare and publish a new runops release from main: bump the version, sync __init__.py, draft Japanese release notes, push main, tag the release commit, create the GitHub Release, and verify the PyPI publish. Use when the user asks to release or publish runops (リリースして、release patch / minor / major / X.Y.Z、PyPI に公開)."
+description: "Prepare and publish a new runops release from main: bump the version in pyproject.toml, __init__.py and uv.lock, draft Japanese release notes, push main, tag the release commit, create the GitHub Release, and verify the PyPI publish. Use when the user asks to release or publish runops (リリースして、release patch / minor / major / X.Y.Z、PyPI に公開)."
 ---
 
 # runops リリース
@@ -75,10 +75,16 @@ tag message と GitHub Release にそのまま使える箇条書きにする（1
 
 ### 4. バージョンを更新する
 
-2 箇所を同時に更新する（ずれると `runo --version` と PyPI の版が食い違う）。
+3 箇所を同時に更新する（ずれると `runo --version` と PyPI の版が食い違う）。
 
 1. `pyproject.toml` の `version = "X.Y.Z"`（pip / PyPI が参照する正本）
 2. `src/runops/__init__.py` の `__version__ = "X.Y.Z"`（runtime が参照）
+3. `uv.lock` の runops の version。上の 2 つを直した後に `uv lock` で更新する（2.9.1 と 2.13.0 の bump commit は
+   これを含まず、lock が 1 版遅れた）
+
+```bash
+uv lock
+```
 
 ### 5. main で release commit を作る
 
@@ -88,7 +94,7 @@ tag message と GitHub Release にそのまま使える箇条書きにする（1
 git fetch origin
 git switch main
 git pull --ff-only origin main
-git add pyproject.toml src/runops/__init__.py
+git add pyproject.toml src/runops/__init__.py uv.lock
 git commit -m "chore: bump version to X.Y.Z"
 ```
 
