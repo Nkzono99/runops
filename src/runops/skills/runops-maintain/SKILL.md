@@ -6,17 +6,16 @@ description: Maintain a runops project - add or change a simulator, update runop
 # Maintaining the project
 
 Start with `runo doctor`; it shows how each adapter resolves (entry-point,
-project-local, builtin), missing executables, Slurm availability, stale skills, skill
+project-local, builtin), missing executables, scheduler tools, stale skills, skill
 links to missing files and v1 leftovers. Fix what it reports, then run it again.
 
 ## Add a simulator
 
 1. Add `[simulators.<name>]` to `runops.toml`: `adapter`, `resolver_mode`,
    `executable`, optional `package` (pip spec), `modules`. Several entries may share an
-   adapter (e.g. a patched build). See `runops-reference` for fields. Take the package,
-   the executable and whether the package installs it from the simulator index
-   (github.com/Nkzono99/runops-index, `simulators/<name>.toml`), and tell the user its
-   verification level.
+   adapter (e.g. a patched build). Take the package, the executable and whether the
+   package installs it from the simulator index (github.com/Nkzono99/runops-index,
+   `simulators/<name>.toml`), and tell the user its verification level.
 2. Packaged simulator: `runo update -y` installs the package into `.venv`, finds its
    `runops.adapters` entry point, adds the other packages its adapter lists when missing
    (emout for emses) and deploys its skills. `runo doctor` names any that are missing.
