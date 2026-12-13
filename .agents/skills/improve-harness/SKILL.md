@@ -25,10 +25,8 @@ runops には 2 つのハーネスがある。どちらを直すかを先に決�
 
 ## 進め方
 
-1. 摩擦を具体的に特定する（どの作業で、何を誤り、何を読み直したか）。
-2. 直す場所を 1 か所に決める。恒久規約は rules、繰り返す手順は skill、project の利用者向けは
-   project ハーネス。同じ内容を 2 か所に書かない。
-3. skill を足すときは description に発火条件を書き、手順は判断に必要な分だけにする。
-   `.claude/skills/` に入口を作る。
-4. project ハーネスを変えたら `sync-docs` に従い、SPEC §8.3 / §10 と README も確認する。
-5. `uv run pytest -q tests/test_dev_harness.py tests/test_skills.py` を通す。
+- 直す場所を 1 か所に決める。恒久規約は rules、繰り返す手順は skill、project の利用者向けは
+  project ハーネス。同じ内容を 2 か所に書かない。
+- skill を足すときは description に発火条件を書き、`.claude/skills/` に入口を作る。
+- project ハーネスを変えたら `sync-docs` に従い、SPEC §8.3 / §10 と README も確認する。
+- 最後に `uv run pytest -q tests/test_dev_harness.py tests/test_skills.py` を通す。

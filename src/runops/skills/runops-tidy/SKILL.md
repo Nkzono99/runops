@@ -10,7 +10,7 @@ description: Keep a runops project small (tidy, archive, pin, delete). Use when 
    - `stale-failed`: failed/cancelled runs older than `tidy_failed_days` (default 30) with no
      `why` and no notes -> delete
    - `old-completed`: completed runs older than `tidy_archive_days` (default 90) -> archive
-   - `orphan-job`: submitted/running runs that Slurm no longer knows -> sync
+   - `orphan-job`: submitted/running runs that the scheduler no longer knows -> sync
    - `unused-build`: build caches that no non-archived or pinned run uses and no simulator
      resolves to now -> delete (the reason counts archived runs that still reference it)
    - `analysis-logs`: old `logs/*.<jobid>.out/err` under analysis directories -> delete;

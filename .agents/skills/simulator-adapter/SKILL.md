@@ -33,4 +33,6 @@ Python package に置き、`runops.adapters` entry point で公開する。
 6. E2E: scratch project で `uv venv` → `uv pip install --no-deps <wheel or -e path>` →
    `runo init <name> --no-install` → `runo doctor`（`resolved via entry-point`）→ skill 展開と
    `runo new` の job.sh を確認する。
-7. `runo init <name>` で package を引けるよう、runops の `ops/setup.py` の `KNOWN_PACKAGES` を見直す。
+7. `runo init <name>` が package と実行ファイル名を引けるよう、simulator の索引（Nkzono99/runops-index の
+   `simulators/<name>.toml`、SPEC §8.6）に項目を足す・直す。runops 本体に simulator の表は無い。
+   公開前の項目は、索引の checkout を `RUNOPS_INDEX` で指して `runo init` で確かめる。
