@@ -25,8 +25,3 @@ pytest は 60 秒以内が目標（SPEC §13.1）。scheduler は `tests/conftes
 | job.sh 生成 | `tests/golden/*.sh` との差分を目視し、意図した変更なら `UPDATE_GOLDEN=1 uv run pytest tests/test_jobgen.py` |
 | project に展開する skill / AGENTS.md block | `tests/test_skills.py`（行数上限）と `sync-docs` skill |
 | 開発ハーネス | `tests/test_dev_harness.py` |
-
-## 報告
-
-各ステップの pass / fail を示し、失敗はエラー出力と修正内容を添える。
-`ruff format` の違反は `uv run ruff format src/ tests/` で直してよい。

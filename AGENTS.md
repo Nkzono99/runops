@@ -13,7 +13,7 @@ runops v2 の開発者向け入口。仕様と決定事項は [SPEC.md](SPEC.md)
 | 内容 | ファイル |
 |---|---|
 | 層、不変条件、filesystem と adapter の扱い、互換性 | [.claude/rules/architecture.md](.claude/rules/architecture.md) |
-| 品質ゲート、コーディング、テスト、Git、リリース | [.claude/rules/dev-workflow.md](.claude/rules/dev-workflow.md) |
+| 品質ゲート、コーディング、テスト、Git | [.claude/rules/dev-workflow.md](.claude/rules/dev-workflow.md) |
 | Lustre、metadata cache、project ローカル adapter、typer、ログインノードでの実行 | [.claude/rules/gotchas.md](.claude/rules/gotchas.md) |
 
 ## skill（正本は `.agents/skills/`）
@@ -26,7 +26,6 @@ runops v2 の開発者向け入口。仕様と決定事項は [SPEC.md](SPEC.md)
 | `simulator-adapter` | simulator の package 側に adapter と skill 同梱を足す・直す |
 | `improve-harness` | この開発ハーネスか、project に生成するハーネスを直す |
 | `release` | version を上げて PyPI に公開する |
-| `python-package-refactor` | package 構成や依存境界を整理する |
 
 ## 開発
 
