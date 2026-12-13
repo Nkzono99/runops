@@ -11,8 +11,8 @@ Minimum baseline:
 ```bash
 git status --short
 git diff --stat
-python scripts/inspect_python_package.py --root . --format markdown
-python scripts/api_surface_snapshot.py snapshot --root . --output /tmp/api-before.json
+uv run python .agents/skills/python-package-refactor/scripts/inspect_python_package.py --root . --format markdown
+uv run python .agents/skills/python-package-refactor/scripts/api_surface_snapshot.py snapshot --root . --output /tmp/api-before.json
 ```
 
 ## Gate selection
@@ -30,8 +30,8 @@ python scripts/api_surface_snapshot.py snapshot --root . --output /tmp/api-befor
 ## Recommended command order
 
 ```bash
-python scripts/refactor_quality_gate.py plan --root .
-python scripts/refactor_quality_gate.py run --root . --output /tmp/refactor-gates.json
+uv run python .agents/skills/python-package-refactor/scripts/refactor_quality_gate.py plan --root .
+uv run python .agents/skills/python-package-refactor/scripts/refactor_quality_gate.py run --root . --output /tmp/refactor-gates.json
 ```
 
 If auto-running is too broad, manually run the subset relevant to touched files.

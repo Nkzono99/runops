@@ -1,6 +1,6 @@
 ---
 name: check
-description: "Run runops quality gates (ruff format, ruff check, mypy, pytest with branch coverage) after code changes, and the extra checks for filesystem, adapter, or migration changes. Report pass/fail per step and fix failures."
+description: "Run runops quality gates (ruff format, ruff check, mypy, pytest with branch coverage) after code changes, and the extra checks for filesystem, adapter, job script, shipped skill, or harness changes. Report pass/fail per step and fix failures."
 ---
 
 # 品質チェック
@@ -14,8 +14,7 @@ uv run mypy src/
 uv run pytest -q --cov=runops --cov-branch --cov-fail-under=80
 ```
 
-pytest は 60 秒以内が目標（SPEC §13.1）。Slurm は `tests/conftest.py` の `FakeSlurm` で
-mock する。実際の `sbatch` を呼ぶテストを書かない。
+pytest は 60 秒以内が目標（SPEC §13.1）。scheduler は `tests/conftest.py` の `FakeSlurm` で mock する。
 
 ## 変更内容に応じて追加する
 

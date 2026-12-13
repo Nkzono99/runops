@@ -1,6 +1,6 @@
 ---
 name: python-package-refactor
-description: Safely refactor Python packages and libraries with repository inspection, public API preservation, import-boundary cleanup, packaging modernization, tests, typing, linting, and behavior-preserving code changes. Use when working on Python package architecture, module layout, pyproject/setup configuration, dependency boundaries, circular imports, API compatibility, large-module decomposition, or refactoring pull requests. Do not use for isolated Python snippets or unrelated bug fixes unless the user asks for package-level refactoring.
+description: "Refactor the structure of the runops Python package without changing behavior: module layout, import boundaries, circular imports, large-module decomposition, pyproject packaging. Bundles scripts for an API-surface snapshot and a gate plan. Use when asked to reorganize or split modules, clean up dependency boundaries, or prepare a refactoring PR (構成の整理、module 分割、リファクタ). Not for bug fixes or edits inside one function."
 ---
 
 Read `.agents/skills/python-package-refactor/SKILL.md` and follow it. That file is the single source for this skill; files it references are relative to `.agents/skills/python-package-refactor/`.

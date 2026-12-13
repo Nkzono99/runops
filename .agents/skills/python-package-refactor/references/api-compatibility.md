@@ -22,14 +22,14 @@ For application-style or CLI-only packages, downgrade the last item when there i
 Before editing:
 
 ```bash
-python scripts/api_surface_snapshot.py snapshot --root . --output /tmp/api-before.json
+uv run python .agents/skills/python-package-refactor/scripts/api_surface_snapshot.py snapshot --root . --output /tmp/api-before.json
 ```
 
 After editing:
 
 ```bash
-python scripts/api_surface_snapshot.py snapshot --root . --output /tmp/api-after.json
-python scripts/api_surface_snapshot.py compare /tmp/api-before.json /tmp/api-after.json
+uv run python .agents/skills/python-package-refactor/scripts/api_surface_snapshot.py snapshot --root . --output /tmp/api-after.json
+uv run python .agents/skills/python-package-refactor/scripts/api_surface_snapshot.py compare /tmp/api-before.json /tmp/api-after.json
 ```
 
 A static snapshot is not a replacement for tests, but it catches accidental removals, renames, and export drift without importing the package.

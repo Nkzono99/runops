@@ -1,25 +1,35 @@
 ---
 name: python-package-refactor
-description: Safely refactor Python packages and libraries with repository inspection, public API preservation, import-boundary cleanup, packaging modernization, tests, typing, linting, and behavior-preserving code changes. Use when working on Python package architecture, module layout, pyproject/setup configuration, dependency boundaries, circular imports, API compatibility, large-module decomposition, or refactoring pull requests. Do not use for isolated Python snippets or unrelated bug fixes unless the user asks for package-level refactoring.
+description: "Refactor the structure of the runops Python package without changing behavior: module layout, import boundaries, circular imports, large-module decomposition, pyproject packaging. Bundles scripts for an API-surface snapshot and a gate plan. Use when asked to reorganize or split modules, clean up dependency boundaries, or prepare a refactoring PR (構成の整理、module 分割、リファクタ). Not for bug fixes or edits inside one function."
 ---
 
-# Python Package Refactor
+# Python package refactor
 
-Refactor Python packages as a controlled engineering change, not a rewrite. Preserve behavior and the relevant user-facing contract by default, make changes in small reversible batches, and verify each batch with evidence from the repository.
+A refactor here changes structure and keeps behavior. Work in small batches and verify each one before the next.
 
-## Operating principles
+## What has to stay the same
 
-- Start from repository evidence: package metadata, source layout, tests, imports, public exports, CI/tooling, and current failures.
-- Preserve the public contract unless the user explicitly requests a breaking change. Treat `__all__`, package `__init__.py`, documented imports, tests, CLI entry points, and packaging metadata as API signals.
-- For CLI-first packages, prioritize CLI behavior, generated files, schemas, and documented imports over internal module/import compatibility. Private modules, accidental import re-exports, and implementation-only paths may be moved or removed when repository context or the user says internal compatibility is not important.
-- Prefer incremental, PR-sized changes over broad rewrites. Keep diffs readable and explain tradeoffs.
-- Do not change runtime dependencies, build backend, Python version support, import paths, serialization formats, or CLI behavior unless required by the requested refactor.
-- Never claim success without running the strongest feasible verification gates. If the environment cannot run a gate, record the exact reason and use narrower static or smoke checks.
-- Keep generated artifacts out of the repo unless requested. Use `/tmp` or `/mnt/data` for temporary reports when possible.
+runops is CLI-first. The contract is what users, projects and simulator packages see:
 
-## Quick start
+- the `runo` CLI: command names, options, exit codes (0 / 1 / 2) and the output the tests assert;
+- file formats: `runops.toml`, `case.toml`, `manifest.toml` (unknown fields are kept), the generated `job.sh`
+  (`tests/golden/`) and `.runops/skills.lock`;
+- the adapter contract in `docs/adapter.md` and the names exported by `src/runops/adapters/__init__.py`
+  (released simulator packages do `from runops.adapters import toml_override`);
+- the layer rules in `.claude/rules/architecture.md`.
 
-From the repository root:
+Every other module path is internal. Move or remove it without a compatibility shim, and move the tests' imports
+and monkeypatch targets with it while keeping their assertions. One known outside user of internal paths is
+GRAIN's `tools/check_runops.py` (as of 2026-12: `runops.cli.main`, `config.load_config`, `manifest.Manifest`,
+`ops.sync.sync_run`, `project.Project`, `slurm.CommandResult`); say so in the report when one of these moves.
+
+Runtime dependencies, the build backend, supported Python versions and the items above change only when the
+request asks for it.
+
+## Scripts
+
+`scripts/` holds standard-library tools. Run them with `uv run python` (the system `python3` on KUDPC is too old
+for them) and write their reports outside the repository. Before the first edit:
 
 ```bash
 uv run python .agents/skills/python-package-refactor/scripts/inspect_python_package.py --root . --format markdown
@@ -27,7 +37,7 @@ uv run python .agents/skills/python-package-refactor/scripts/api_surface_snapsho
 uv run python .agents/skills/python-package-refactor/scripts/refactor_quality_gate.py plan --root .
 ```
 
-After a refactor batch:
+After each batch:
 
 ```bash
 uv run python .agents/skills/python-package-refactor/scripts/api_surface_snapshot.py snapshot --root . --output /tmp/api-after.json
@@ -35,94 +45,34 @@ uv run python .agents/skills/python-package-refactor/scripts/api_surface_snapsho
 uv run python .agents/skills/python-package-refactor/scripts/refactor_quality_gate.py run --root . --output /tmp/refactor-gates.json
 ```
 
-If this skill is installed somewhere other than `.agents/skills/python-package-refactor`, adjust the script paths to the actual skill directory.
+- `inspect_python_package.py`: layout, detected tools, syntax errors, import-graph hints, large-module hotspots.
+- `api_surface_snapshot.py`: static snapshot of public names and a before/after comparison; it does not import
+  the package. The "before" snapshot cannot be taken after editing. It reports every moved internal name as a
+  removal: expected for internal modules, a regression under `runops.adapters`.
+- `refactor_quality_gate.py`: `plan` lists and `run` runs a generic stack (inspect, snapshot, import smoke,
+  pytest, ruff check, mypy, `git diff --check`).
+- `import_smoke.py`: imports the top-level package in a subprocess.
 
-## Workflow
+The gates that decide are those of the `check` skill; the scripts add the snapshot and the import smoke to them.
 
-### 1) Scope and baseline
+## Procedure
 
-1. Confirm the requested refactor goal, in-scope paths, and compatibility expectations from the prompt and repository context.
-2. Inspect repository shape:
-   - `pyproject.toml`, `setup.cfg`, `setup.py`, lockfiles, `tox.ini`, `noxfile.py`, CI files.
-   - `src/` layout vs flat layout, package roots, namespace packages, tests, examples, docs.
-   - configured tools such as pytest, ruff, black, mypy, pyright, tox, nox, hatch, poetry, pdm, or uv.
-3. Capture a baseline before modifying files:
-   - `git status --short`
-   - `git diff --stat`
-   - `inspect_python_package.py`
-   - `api_surface_snapshot.py snapshot`
-   - available tests or at least targeted import/syntax checks.
-4. If baseline tests already fail, record those failures separately so they are not confused with regressions introduced by the refactor.
+1. Baseline before editing: `git status --short`, the three commands above and the `check` gates. Keep failures
+   that exist before the refactor apart from those it introduces.
+2. Write the plan before editing: goal and non-goals, files to touch, expected contract impact (none,
+   compatible, or intentionally breaking, and which surface), gates to run.
+3. Edit one batch, then run the targeted tests and the snapshot comparison. Add characterization tests first
+   where the behavior being moved has none.
+4. Finish with the `check` gates and report: what moved, contract impact, each command with its result (say
+   whether the tests were targeted or the full suite), gates that could not run and why, remaining risk.
+   `references/verification.md` has a report template with the labels READY / READY WITH CAVEATS / BLOCKED.
 
-### 2) Plan the smallest safe cut
+## References
 
-Write a concise refactor plan before editing. Include:
+Read only the one that matches the work:
 
-- Goal and non-goals.
-- Files to touch and why.
-- Expected contract impact: `none`, `compatible`, or `intentional breaking`; name whether the protected surface is CLI-facing, documented Python API, plugin API, serialization format, or internal-only code.
-- Verification gates to run.
-- Rollback strategy.
-
-Choose the least invasive refactor that removes the bottleneck. Favor extraction, adapter modules, dependency inversion, and compatibility shims over wholesale rearchitecture.
-
-### 3) Implement in small batches
-
-Use these patterns when applicable:
-
-- **Large module decomposition:** extract cohesive helpers into private modules first, then move public entry points only with re-export shims.
-- **Circular import cleanup:** move shared types/protocols to a neutral module, replace module-level imports with dependency injection, and use local imports only as a temporary containment measure.
-- **Public API preservation:** keep old import paths working via package-level re-exports or thin wrappers when those imports are documented, exported, or externally relied on; for internal-only paths, prefer cleanup over compatibility shims.
-- **Packaging cleanup:** modernize `pyproject.toml` conservatively; do not switch build backends or package managers without a clear benefit and user intent.
-- **Typing cleanup:** add annotations where they reduce ambiguity; avoid large type-only rewrites that obscure behavior-preserving diffs.
-- **Testability refactor:** add characterization tests around current behavior before changing internals, especially for parsers, serializers, CLI paths, data models, and error handling.
-
-### 4) Verify after each meaningful batch
-
-Run gates from narrow to broad:
-
-1. Syntax/AST parse for touched files.
-2. Targeted tests for touched behavior.
-3. Import smoke for top-level packages when safe.
-4. API surface comparison.
-5. Lint/type checks that are configured in the repo.
-6. Full test suite or tox/nox matrix when feasible.
-
-Do not overstate results. If only targeted tests ran, say that. If a tool is not installed, report the skipped gate and the command that would run in a provisioned environment.
-
-### 5) Final delivery contract
-
-When reporting results, include:
-
-- **Scope:** files/modules changed and the refactor goal achieved.
-- **Compatibility:** public API impact and any intentional migration notes.
-- **Verification:** commands run, pass/fail result, and baseline failures if any.
-- **Risk:** residual risk and the most useful next verification step.
-- **Diff hygiene:** mention uncommitted/generated files only if relevant.
-
-## Gate policy
-
-Use these labels in final readiness calls when helpful:
-
-- **READY**: No new failures in feasible gates, public API snapshot changes are expected, and touched behavior has tests or smoke coverage.
-- **READY WITH CAVEATS**: The refactor appears correct, but a broad gate could not run, baseline failures exist, or coverage is partial. State the caveat precisely.
-- **BLOCKED**: A new syntax error, test failure, unintended public API change, dependency/build metadata regression, or import regression remains. Provide concrete unblock steps.
-
-## Reference routing
-
-Load the smallest relevant reference file:
-
-- `references/refactor-playbook.md` for module decomposition, circular imports, dependency boundaries, and behavior-preserving patterns.
-- `references/api-compatibility.md` for public API preservation, re-export shims, entry points, and deprecation strategy.
-- `references/verification.md` for gate selection, baseline handling, and final reporting.
-- `references/packaging-modernization.md` for `pyproject.toml`, package discovery, lockfiles, optional dependencies, and package data.
-- `references/anti-patterns.md` for common refactor failures to avoid.
-
-## Tooling notes
-
-The bundled scripts use only the Python standard library. They are safe to copy into a repository-local tools directory if the skill path is inconvenient.
-
-- `scripts/inspect_python_package.py` — repository/package shape, tool detection, AST issues, import graph hints, hotspots.
-- `scripts/api_surface_snapshot.py` — static public API snapshot and before/after comparison without importing project code.
-- `scripts/import_smoke.py` — optional top-level import smoke test. Use carefully for packages with import-time side effects.
-- `scripts/refactor_quality_gate.py` — proposes or runs a practical gate stack based on repository configuration.
+- `references/refactor-playbook.md`: module decomposition, circular imports, dependency direction.
+- `references/api-compatibility.md`: what counts as public, re-export shims, entry points, deprecation.
+- `references/verification.md`: which gates for which change, baseline handling, report template.
+- `references/packaging-modernization.md`: `pyproject.toml`, package discovery, package data.
+- `references/anti-patterns.md`: refactor failures to avoid.
