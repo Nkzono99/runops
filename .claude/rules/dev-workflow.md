@@ -21,4 +21,4 @@ ruff format / ruff check / mypy（Python 3.12）と pytest（branch coverage 80%
 ## Git
 
 - main-first。大きな変更だけ branch を切る。`--no-verify`、`--force`、`git reset --hard` は使わない。
-- コミットや push はユーザーの依頼があるときだけ行う。
+- commit は作業の区切りで確認なしに行う。push、PR、merge、release はユーザーの依頼があるときだけ行う。
