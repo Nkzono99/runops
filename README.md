@@ -95,11 +95,15 @@ run は ID が変わらないので、directory を移動してもエージェ�
 
 MPIEMSES3D の継続計算には `mpiemses3d-tools` 4.22.1 以降を使用してください。
 
+## 変更と fork
+
+作者の研究基盤として開発しているため、Pull Request は受け付けていません。変えたいところがあれば fork して、自由に直して使ってください（Apache-2.0）。不具合の報告は issue で受け付けます。
+
 ---
 
 [使い方ガイド](https://github.com/Nkzono99/runops/blob/main/docs/guide.md) ·
 [リファレンス](https://github.com/Nkzono99/runops/blob/main/docs/reference.md) ·
 [adapter ガイド](https://github.com/Nkzono99/runops/blob/main/docs/adapter.md) ·
 [SPEC](https://github.com/Nkzono99/runops/blob/main/SPEC.md) ·
-[開発に参加する](https://github.com/Nkzono99/runops/blob/main/AGENTS.md) ·
+[開発の手引き](https://github.com/Nkzono99/runops/blob/main/AGENTS.md) ·
 Apache-2.0
