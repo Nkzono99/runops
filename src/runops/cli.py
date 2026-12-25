@@ -172,7 +172,7 @@ def init(
     site: str = typer.Option(
         "",
         "--site",
-        help="Site preset: kudpc | grand | standard (default: guessed from the host name).",
+        help="Site preset: kudpc | grand | local | standard (default: guessed from the host name).",
     ),
     name: str = typer.Option("", "--name", help="Project name (default: directory name)."),
     no_install: bool = typer.Option(
@@ -760,7 +760,7 @@ def _status_table(project: Project, manifests: list[Manifest], *, brief: bool = 
             "cancelled": "yellow",
         }.get(s["status"], "")
         status = f"[{color}]{s['status']}[/]" if color else s["status"]
-        scheduler_state = s.get("pbs_state") or s["slurm_state"]
+        scheduler_state = s.get("pbs_state") or s.get("local_state") or s["slurm_state"]
         if s["status"] == "failed" and scheduler_state not in ("", "FAILED", "UNKNOWN"):
             status += f" ({scheduler_state})"
         status += escape(_waiting(s))
@@ -843,7 +843,7 @@ def sync_cmd(
     for r in results:
         change = f"{r.before} -> {r.after}" if r.before != r.after else r.after
         extra = f"  ({escape(r.message)})" if r.message else ""
-        out.print(f"{r.run_id}  {change}  {r.pbs_state or r.slurm_state}{extra}")
+        out.print(f"{r.run_id}  {change}  {r.pbs_state or r.local_state or r.slurm_state}{extra}")
 
 
 @app.command(rich_help_panel=MONITOR)

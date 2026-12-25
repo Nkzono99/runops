@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from runops import pbs, slurm
+from runops import local, pbs, slurm
 from runops.errors import RunopsError, UsageError
 from runops.jobgen import exit_record_path
 from runops.manifest import ACTIVE_STATES, Manifest, RunState
@@ -17,6 +17,13 @@ from runops.ops.progress import record_progress
 from runops.project import Project
 from runops.slurm import CommandRunner, JobState
 from runops.util import format_duration, load_toml, now_iso, parse_duration, parse_iso, tomllib
+
+# scheduler -> its name in messages, where its jobs are looked up
+SCHEDULER_NAMES = {
+    "slurm": ("Slurm", "squeue/sacct"),
+    "pbs": ("PBS", "qstat"),
+    "local": ("local", "the local queue"),
+}
 
 
 @dataclass
@@ -27,6 +34,7 @@ class SyncResult:
     slurm_state: str
     message: str = ""
     pbs_state: str = ""
+    local_state: str = ""
 
 
 def sync_run(
@@ -51,10 +59,19 @@ def query_active_jobs(
     for scheduler, job_ids in ids.items():
         if scheduler == "pbs":
             found = pbs.query_many(job_ids, runner=runner)
+        elif scheduler == "local":
+            found = local.query_many(job_ids)
         else:
             found = slurm.query_many(job_ids, runner=runner or slurm.default_runner)
         states.update({(scheduler, job_id): state for job_id, state in found.items()})
     return states
+
+
+def other_host(manifest: Manifest) -> str:
+    """The machine whose local queue has the job, if that is not this one."""
+    attempts = manifest.job.get("attempts") or []
+    name = str(attempts[-1].get("host", "")) if attempts else ""
+    return name if manifest.scheduler == "local" and name != local.host() else ""
 
 
 def _apply_state(project: Project, manifest: Manifest, job: JobState | None) -> SyncResult:
@@ -86,8 +103,10 @@ def _settle(project: Project, manifest: Manifest, job: JobState | None) -> SyncR
         return SyncResult(manifest.id, before.value, before.value, "", "no job id")
     scheduler = manifest.scheduler
     is_pbs = scheduler == "pbs"
-    scheduler_label = "PBS" if is_pbs else "Slurm"
-    history = "qstat" if is_pbs else "squeue/sacct"
+    scheduler_label, history = SCHEDULER_NAMES[scheduler]
+    if job is None and other_host(manifest):
+        message = f"job belongs to {other_host(manifest)}; sync it there"
+        return SyncResult(manifest.id, before.value, before.value, "", message)
     state_key = f"last_{scheduler}_state"
     record = read_exit_record(manifest.run_dir, manifest.job_id)
     if (
@@ -116,14 +135,8 @@ def _settle(project: Project, manifest: Manifest, job: JobState | None) -> SyncR
     elif job.state is None:
         manifest.job[state_key] = job.slurm_state
         manifest.save()
-        return SyncResult(
-            manifest.id,
-            before.value,
-            before.value,
-            "" if is_pbs else job.slurm_state,
-            f"unrecognized {scheduler_label} state {job.slurm_state!r}; left {before.value}",
-            job.slurm_state if is_pbs else "",
-        )
+        message = f"unrecognized {scheduler_label} state {job.slurm_state!r}; left {before.value}"
+        return _result(manifest, before, before, job.slurm_state, message)
     else:
         raw_state = job.slurm_state
         new_state = job.state
@@ -160,14 +173,15 @@ def _settle(project: Project, manifest: Manifest, job: JobState | None) -> SyncR
         record_progress(project, manifest, at=datetime.now().astimezone())
     manifest.set_status(new_state)
     manifest.save()
-    return SyncResult(
-        manifest.id,
-        before.value,
-        new_state.value,
-        "" if is_pbs else raw_state,
-        message,
-        raw_state if is_pbs else "",
-    )
+    return _result(manifest, before, new_state, raw_state, message)
+
+
+def _result(
+    manifest: Manifest, before: RunState, after: RunState, raw_state: str, message: str
+) -> SyncResult:
+    result = SyncResult(manifest.id, before.value, after.value, "", message)
+    setattr(result, f"{manifest.scheduler}_state", raw_state)
+    return result
 
 
 def _keep_pending_reason(manifest: Manifest, job: JobState | None) -> None:

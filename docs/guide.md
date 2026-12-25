@@ -43,6 +43,21 @@ runo init
 adapter、実行ファイル、PBS コマンドを確認します。`runo submit`、`runo sync`、
 `runo cancel` はそれぞれ `qsub`、`qstat -xf`、`qdel` を使います。
 
+## 手元の計算機で流す
+
+Slurm の無い Linux の計算機や WSL では、`runo init --site local` で project を作ります。runops が job を投入順に
+流し、`runops.toml` の `[site].local_cores` を超えないように待たせます。別に起動しておくものはありません。
+`runo submit`、`runo sync`、`runo cancel`、`--dependency` の使い方は Slurm のときと同じです。
+
+- MPI の solver は `[launchers.mpirun]` に `kind = "mpirun"` を設定し、case の `launcher = "mpirun"` で選びます。
+- 計算機を再起動すると、実行中だった run は次の `runo sync` で `failed (LOST)` になります。待っていた run はその `sync` から
+  再開します。
+- WSL では、計算が残っている間は端末を閉じても止まらないように、runops が `wsl.exe` を裏で 1 つ動かします。Windows の
+  sleep と再起動は止めないので、長い計算の前に電源と更新の設定を確かめてください。
+- run の状態を更新できるのは、投入した計算機だけです。別の計算機に clone した project で `runo sync` をしても、その run は変わりません。
+- agent を file の書き込みを制限した sandbox で動かすときは、`~/.local/state/runops/` への書き込みを許すか、`runo submit` を
+  sandbox の外で実行します。sandbox の中で始めた runner は、sandbox と一緒に止まることがあります。
+
 ## 2. case と run の分け方
 
 runops が扱う名詞は case、run、sweep の 3 つです。
@@ -152,7 +167,7 @@ walltime は、同じ case・同じ資源で終わった run の実時間を元�
 | `runo log RUN --err` | 最新 job の stderr の末尾 |
 
 `runo sync` は対象をまとめて問い合わせます。Slurm は `squeue` と `sacct` を最大 1 回ずつ、
-PBS は `qstat -xf` を 1 回呼びます。
+PBS は `qstat -xf` を 1 回呼びます。local は手元の queue を読みます。
 
 adapter が進捗に対応していれば（BEACH の batch、MPIEMSES3D の step）、`sync` のたびに時刻付きの
 観測を残し、`runo list` / `status` に `62% 0.198 s/batch eta 3.1h` のように進み具合、直近 10 分の

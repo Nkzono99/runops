@@ -42,7 +42,7 @@ uv run mypy src/
 src/runops/
   cli.py        Typer。入力、確認、表示だけ
   ops/          command ごとの処理（create, submit, sync, listing, tidy, notes, setup, skills, analysis, progress）
-  config.py project.py manifest.py case.py runtime.py jobgen.py launchers.py slurm.py pbs.py
+  config.py project.py manifest.py case.py runtime.py jobgen.py launchers.py slurm.py pbs.py local.py
   simindex.py util.py errors.py
   adapters/     契約（Protocol）、解決順、generic
   skills/       project に展開する runops skill（各 60 行以内）

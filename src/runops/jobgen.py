@@ -44,17 +44,22 @@ def render_job_script(
     walltime = str(job.get("walltime", ""))
     if walltime_hours(walltime) is None:
         raise UsageError(f"{run_id}: [job].walltime must be [D-]H:MM:SS, got {walltime!r}")
-    pbs = site.scheduler == "pbs"
+    pbs, local = site.scheduler == "pbs", site.scheduler == "local"
+    if (pbs or local) and (launcher.kind == "srun" or launcher.use_slurm_ntasks):
+        name = "PBS" if pbs else "The local scheduler"
+        raise UsageError(f"{name} requires a launcher without Slurm options")
     if pbs:
-        if launcher.kind == "srun" or launcher.use_slurm_ntasks:
-            raise UsageError("PBS requires a launcher without Slurm options")
         nodes, ranks, threads = pbs_task_layout(job)
         lines = _pbs_header(site, job, walltime, run_id, nodes, ranks, threads)
         launch_job = {**job, "ntasks": nodes * ranks}
+    elif local:
+        ranks, threads, cores = local_task_layout(job)
+        lines = ["#!/bin/bash -l", f"# {run_id}: {cores} cores, walltime {walltime} (runops local)"]
+        launch_job = {**job, "ntasks": ranks}
     else:
         lines = _slurm_header(site, job, walltime, run_id, run_dir / "work")
         launch_job = job
-    job_id_var = "PBS_JOBID" if pbs else "SLURM_JOB_ID"
+    job_id_var = "PBS_JOBID" if pbs else "RUNOPS_JOB_ID" if local else "SLURM_JOB_ID"
     lines.append("")
     lines.append("set -o pipefail")
     # Absolute, so a failed `cd` still leaves the record in the run directory.
@@ -75,13 +80,13 @@ def render_job_script(
     lines.append("runops_start=$(date -Is)")
     lines.append("trap runops_setup_failed EXIT")
     lines.append("set -e")
-    if pbs:
+    if pbs or local:
         # Keep the full job id in log names for retry lookup and adapter hooks.
         work = shlex.quote(str(run_dir / "work"))
-        if not site.stdout:
-            lines.append(f'exec > {work}/stdout."${{PBS_JOBID:-local}}".log')
-        if not site.stderr:
-            lines.append(f'exec 2> {work}/stderr."${{PBS_JOBID:-local}}".log')
+        if local or not site.stdout:
+            lines.append(f'exec > {work}/stdout."${{{job_id_var}:-local}}".log')
+        if local or not site.stderr:
+            lines.append(f'exec 2> {work}/stderr."${{{job_id_var}:-local}}".log')
         lines.append(f'export OMP_NUM_THREADS="${{OMP_NUM_THREADS:-{threads}}}"')
 
     modules: list[str] = []
@@ -180,6 +185,20 @@ def pbs_task_layout(job: dict[str, Any]) -> tuple[int, int, int]:
         "ompthreads", job.get("ompthreads", job.get("cpus_per_task", job.get("threads", 1)))
     )
     return nodes, ranks, threads
+
+
+def local_task_layout(job: dict[str, Any]) -> tuple[int, int, int]:
+    """MPI processes, OpenMP threads per process and total cores on this machine."""
+    if _positive_int("nodes", job.get("nodes", 1)) != 1:
+        raise UsageError("the local scheduler has one node; [job].nodes must be 1")
+    if job.get("gpus"):
+        raise UsageError("the local scheduler does not allocate [job].gpus")
+    ranks = _positive_int("ntasks", job.get("ntasks", job.get("processes", 1)))
+    threads = _positive_int(
+        "threads", job.get("threads", job.get("cpus_per_task", job.get("cores", 1)))
+    )
+    per_rank = _positive_int("cores", job.get("cpus_per_task", job.get("cores", threads)))
+    return ranks, threads, ranks * max(per_rank, threads)
 
 
 def _pbs_header(

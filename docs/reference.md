@@ -68,11 +68,17 @@ module は site、launcher、simulator、case の順に結合されます。`gen
 未知の key は warning を出して無視します。
 
 GRAND の設定は `runo init --site grand` で生成できます。`[site].scheduler` は
-`slurm`（既定）または `pbs`。GRAND は `pbs`、`resource_style = "standard"`、既定 launcher
+`slurm`（既定）、`pbs`、`local` のどれかです。GRAND は `pbs`、`resource_style = "standard"`、既定 launcher
 `mpiexec`、`purge_modules = true` です。読み込む module は simulator ごとに指定できます。
 `[site].pbs_group` は既定の PBS group、`extra_pbs` は追加 directive です。
 PBS の既定ログは `work/stdout.<job_id>.log` と `work/stderr.<job_id>.log` です。
 `stdout` または `stderr` を設定すると、その値を PBS の `-o` または `-e` に渡します。
+
+`scheduler = "local"` は、Slurm も PBS も無い Linux の計算機（WSL を含む）で runops 自身が job を順に流します
+（`runo init --site local`）。`[site].local_cores` は同時に使うコア数の上限で、その計算機で動く全 project の job を
+合わせて数えます。省略時は論理 CPU 数の半分です。変えた値は、その後に投入した job から効きます。
+queue とその記録（`runner.log`）は `~/.local/state/runops/local/` にあり、`RUNOPS_LOCAL_DIR` で変えられます。
+ログの名前は PBS と同じで、`stdout` と `stderr` の設定は使いません。
 
 ## case.toml
 
@@ -115,6 +121,10 @@ PBS では `partition` が queue、`group` が `group_list` です。`nodes`、`
 `gpus` は node あたりの GPU 数で、`sockets` と併用できません。`memory` は node あたりです。
 PBS の追加 directive は `extra_pbs` に入れます。`--group` は投入時に group を上書きできます。
 
+local では、`ntasks`（または `processes`）× `cpus_per_task`（または `cores`、`threads`）を job のコア数として数えます。
+`walltime` を超えた job は止めます。`memory`、`partition`、`qos`、`extra_sbatch` は使わず、`gpus` と 2 以上の `nodes` は
+エラーになります。
+
 ## manifest.toml
 
 runops だけが書きます。手で編集しないでください。主な field は次の通りです。
@@ -125,7 +135,7 @@ runops だけが書きます。手で編集しないでください。主な fie
 | `[path]` | `run_dir`（project 相対）、`archived_from`、`archived_at` |
 | `[origin]` | `case`、`sweep`、`parent_run`、`created_by`、`case_input_hash`、`continued`（`--continue` で作ったか。2.13 より前の run には無く、`list --json` では null）。`--continue` の run は `continue_extra`（adapter の `continuation_keys` 以外で親から変えた key。case の入力変更も含む） |
 | `[simulator]` | `name`、`adapter`、`adapter_source`、`adapter_version`、`executable`、`resolver_mode`、`package_version`、`exe_hash`、`git_commit`、`git_dirty`、`build_dir` |
-| `[job]` | case の `[job]` に加え `scheduler`、`job_id`、`attempt`、`submitted_at`、`finished_at`、`last_slurm_state` または `last_pbs_state`、`exit_code`、待機中の理由 `pending_reason`、`[[job.attempts]]`（attempt ごとの `scheduler`、`slurm_state` または `pbs_state`、`job_id`、`started_at`、`exit_code`、`exe_hash`、`elapsed`、`cancel --why` の `cancel_reason`、投入時の依存指定 `dependency`、`runo sync` が付ける `progress`（§進捗）） |
+| `[job]` | case の `[job]` に加え `scheduler`、`job_id`、`attempt`、`submitted_at`、`finished_at`、`last_slurm_state`（PBS は `last_pbs_state`、local は `last_local_state`）、`exit_code`、待機中の理由 `pending_reason`、`[[job.attempts]]`（attempt ごとの `scheduler`、`slurm_state`・`pbs_state`・`local_state` のどれか、`job_id`、local の job を持つ計算機 `host`、`started_at`、`exit_code`、`exe_hash`、`elapsed`、`cancel --why` の `cancel_reason`、投入時の依存指定 `dependency`、`runo sync` が付ける `progress`（§進捗）） |
 | `[params]` | case の params に `--set` を適用した最終値 |
 | `[variation]` | `changed_keys`、`job_changed_keys`（case の `[job]` と違う key） |
 | `[identity]` | `input_hash` |
@@ -168,7 +178,7 @@ run id は削除後も再利用しません。`--dest` に既存 run の中は�
 
 `list --json` と `status --json` は、walltime の根拠として `walltime`、最新 attempt の `elapsed`、
 `walltime_used`（elapsed / walltime）、scheduler の状態も返します。Slurm では `slurm_state`、
-PBS では `pbs_state` に状態が入ります。adapter が `progress()` を持てば
+PBS では `pbs_state`、local では `local_state` に状態が入ります。adapter が `progress()` を持てば
 `progress`（`done`、`total`、`unit`、`fraction`、`rate_recent_per_hour`、`rate_attempt_per_hour`、
 `eta_hours`、`last_change_at`、`stalled_hours`、再開した run では今回の区間の割合 `attempt_fraction`）も返し、
 表の `progress` 列に `62% 0.198 s/batch eta 3.1h` と出します。再開した run は `74% (38% of this job)` のように
@@ -206,7 +216,7 @@ project の保守（設定、package、build）:
 
 | command | 動作 |
 |---|---|
-| `runo init [SIM...] [--site kudpc\|grand\|standard] [--no-install] [--no-git] [-y]` | project を作る。git repository の外なら `git init` して最初の commit を作る（`--no-git` で行わない）。`SIM` は `emses` や `name=package-spec`。package と実行ファイル名は [simulator の索引](https://github.com/Nkzono99/runops-index)から読む（`RUNOPS_INDEX` で別の索引や手元の checkout を指せる）。索引で package が実行ファイルを含まない simulator（EMSES、GRAIN、DRIFT）は `resolver_mode = "local_executable"` になり、build した実行ファイルを指定するよう案内が出る。端末から引数なしで実行すると site と simulator を尋ねる。`--site` の既定はホスト名から推定（KUDPC は `kudpc`、GRAND は `grand`） |
+| `runo init [SIM...] [--site kudpc\|grand\|local\|standard] [--no-install] [--no-git] [-y]` | project を作る。git repository の外なら `git init` して最初の commit を作る（`--no-git` で行わない）。`SIM` は `emses` や `name=package-spec`。package と実行ファイル名は [simulator の索引](https://github.com/Nkzono99/runops-index)から読む（`RUNOPS_INDEX` で別の索引や手元の checkout を指せる）。索引で package が実行ファイルを含まない simulator（EMSES、GRAIN、DRIFT）は `resolver_mode = "local_executable"` になり、build した実行ファイルを指定するよう案内が出る。端末から引数なしで実行すると site と simulator を尋ねる。`--site` の既定はホスト名から推定（KUDPC は `kudpc`、GRAND は `grand`） |
 | `runo doctor [--json]` | 設定、adapter の解決経路、`.venv` に無い package、executable、sbatch、skill の鮮度とリンク切れを点検 |
 | `runo update [--skills-only] [-y]` | simulator package を更新し skill と AGENTS.md の管理 block を再生成。`package` を指定した simulator でも、adapter の `pip_packages()` にある他の package（emses の emout など）が `.venv` に無ければ入れる |
 | `runo build SIM [--force]` | `local_source` の simulator を build |

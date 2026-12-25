@@ -6,7 +6,7 @@
 
 ```text
 cli.py  ──>  ops/*  ──>  config / project / manifest / case / runtime / jobgen / launchers /
-                    │    slurm / pbs / simindex / util / errors
+                    │    slurm / pbs / local / simindex / util / errors
                     └─>  adapters/ (base, registry, generic)
 ```
 

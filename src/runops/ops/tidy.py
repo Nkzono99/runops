@@ -15,7 +15,7 @@ from runops.manifest import ACTIVE_STATES, MANIFEST_FILE, Manifest, RunState
 from runops.ops.analysis import group_analysis_dirs, log_directories, old_log_pairs, plain_path
 from runops.ops.common import inside, resolve_dest, run_sim_context
 from runops.ops.submit import write_job_for
-from runops.ops.sync import query_active_jobs, sync_run
+from runops.ops.sync import SCHEDULER_NAMES, other_host, query_active_jobs, sync_run
 from runops.project import ARCHIVE_DIR, Project
 from runops.runtime import source_state
 from runops.slurm import CommandRunner, JobState
@@ -119,9 +119,10 @@ def find_candidates(
             and check_slurm
             and m.job_id
             and known.get((m.scheduler, m.job_id)) is None
+            and not other_host(m)
         ):
-            scheduler = "PBS" if m.scheduler == "pbs" else "Slurm"
-            out.append(Candidate("orphan-job", m.id, rel, f"job {m.job_id} unknown to {scheduler}"))
+            history = SCHEDULER_NAMES[m.scheduler][0]
+            out.append(Candidate("orphan-job", m.id, rel, f"job {m.job_id} unknown to {history}"))
     if project.build_dir.is_dir():
         for build in sorted(project.build_dir.iterdir()):
             if build.is_dir() and not build.name.startswith(".") and build.name not in referenced:

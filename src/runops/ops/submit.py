@@ -8,14 +8,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from runops import pbs, slurm
+from runops import local, pbs, slurm
 from runops.adapters.base import exe_str
 from runops.adapters.registry import optional
-from runops.case import core_hours
+from runops.case import core_hours, walltime_hours
 from runops.errors import RunError, RunopsError, SchedulerTimeoutError, UsageError
-from runops.jobgen import pbs_task_layout, render_job_script, write_job_script
+from runops.jobgen import (
+    local_task_layout,
+    pbs_task_layout,
+    render_job_script,
+    write_job_script,
+)
 from runops.manifest import ACTIVE_STATES, Manifest, RunState
 from runops.ops.common import SimContext, input_problems, run_sim_context
+from runops.ops.setup import detect_site
 from runops.project import Project
 from runops.slurm import CommandRunner
 from runops.util import hash_file, now_iso
@@ -64,6 +70,7 @@ _RUNTIME_JOB_KEYS = {
     "finished_at",
     "last_slurm_state",
     "last_pbs_state",
+    "last_local_state",
     "exit_code",
     "pending_reason",
 }
@@ -81,6 +88,8 @@ def estimate_core_hours(project: Project, manifests: list[Manifest]) -> float:
         if project.config.site.scheduler == "pbs":
             nodes, ranks, threads = pbs_task_layout(job)
             job.update(ntasks=nodes * ranks, cpus_per_task=threads)
+        elif project.config.site.scheduler == "local":
+            job.update(ntasks=local_task_layout(job)[2], cpus_per_task=1)
         total += core_hours(job, style)
     return total
 
@@ -122,6 +131,8 @@ def dependency_spec(afterok: str = "", dependency: str = "", *, scheduler: str =
                 "afternotok or after with PBS job ids"
             )
         return value
+    if scheduler == "local":
+        return local.check_dependency(value)
     items = re.split(r"[,?]", value)
     if ("," in value and "?" in value) or not all(_DEPENDENCY_ITEM.fullmatch(i) for i in items):
         raise UsageError(
@@ -177,7 +188,12 @@ def _submit_locked(
     if problems and warnings is not None:
         warnings += [f"{manifest.id}: submitted with --force despite: {p}" for p in problems]
     scheduler = project.config.site.scheduler
-    is_pbs = scheduler == "pbs"
+    is_pbs, is_local = scheduler == "pbs", scheduler == "local"
+    if is_local and detect_site() != "standard":
+        raise UsageError(
+            f'{manifest.id}: [site].scheduler = "local" would run the job on this login node; '
+            "submit it on the machine the project belongs to"
+        )
     if options.group:
         if not is_pbs:
             raise UsageError("--group requires a PBS site")
@@ -192,11 +208,21 @@ def _submit_locked(
     job_sh = write_job_for(project, manifest, ctx=ctx)
     work = manifest.run_dir.resolve() / "work"
     work.mkdir(exist_ok=True)
-    tool = "qsub" if is_pbs else "sbatch"
+    tool = {"pbs": "qsub", "local": "local"}.get(scheduler, "sbatch")
     log_path = manifest.run_dir / "submit" / f"{tool}.log"
     try:
         if is_pbs:
             job_id, result = pbs.submit(job_sh, work, dependency=dependency, runner=runner)
+        elif is_local:
+            job = _job_config(manifest)
+            job_id, result = local.submit(
+                job_sh,
+                work,
+                cores=local_task_layout(job)[2],
+                limit=project.config.site.local_cores or local.default_cores(),
+                walltime=round((walltime_hours(str(job["walltime"])) or 0) * 3600),
+                dependency=dependency,
+            )
         else:
             extra = [f"--dependency={dependency}"] if dependency else []
             job_id, result = slurm.sbatch(
@@ -220,6 +246,7 @@ def _submit_locked(
     raw_state = "Q" if is_pbs else "PENDING"
     manifest.job.pop("last_slurm_state", None)
     manifest.job.pop("last_pbs_state", None)
+    manifest.job.pop("last_local_state", None)
     manifest.job.update(
         {
             "job_id": job_id,
@@ -241,6 +268,8 @@ def _submit_locked(
         "scheduler": scheduler,
         f"{scheduler}_state": raw_state,
     }
+    if is_local:
+        entry["host"] = local.host()  # only this machine knows the job
     if dependency:
         entry["dependency"] = dependency
     exe_hash = _current_exe_hash(manifest)
@@ -325,6 +354,8 @@ def cancel_run(
         if manifest.job_id:
             if scheduler == "pbs":
                 pbs.cancel(manifest.job_id, runner=runner)
+            elif scheduler == "local":
+                local.cancel(manifest.job_id)
             else:
                 slurm.scancel(manifest.job_id, runner=runner or slurm.default_runner)
         now = now_iso()

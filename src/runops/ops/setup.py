@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import socket
@@ -13,6 +14,7 @@ from typing import Any
 
 import tomli_w
 
+from runops import local
 from runops.adapters.base import exe_str
 from runops.config import CONFIG_FILE, SCHEMA_VERSION, SimulatorConfig, load_config
 from runops.errors import V1_MIGRATION, RunError, RunopsError, UsageError
@@ -57,6 +59,10 @@ SITE_PRESETS: dict[str, dict[str, Any]] = {
             "purge_modules": True,
         },
         "launcher": {"kind": "mpiexec"},
+    },
+    "local": {
+        "site": {"name": "local", "scheduler": "local", "resource_style": "standard"},
+        "launcher": {"kind": "none"},
     },
     "standard": {
         "site": {"name": "", "resource_style": "standard"},
@@ -204,6 +210,8 @@ def init_project(
             "label_max_length": 48,
         },
     }
+    if config["site"].get("scheduler") == "local":
+        config["site"]["local_cores"] = local.default_cores()
     root.mkdir(parents=True, exist_ok=True)
     (root / CONFIG_FILE).write_text(tomli_w.dumps(config), encoding="utf-8")
     report.created.append(CONFIG_FILE)
@@ -468,7 +476,9 @@ def doctor(project: Project) -> list[Check]:
         except RunopsError as exc:
             checks.append(Check("warn", f"simulator {sim.name}", str(exc)))
     scheduler = project.config.site.scheduler
-    tools = ("qsub", "qstat", "qdel") if scheduler == "pbs" else ("sbatch",)
+    if scheduler == "local":
+        checks += _local_checks(project)
+    tools = {"pbs": ("qsub", "qstat", "qdel"), "local": ()}.get(scheduler, ("sbatch",))
     for tool in tools:
         if shutil.which(tool):
             checks.append(Check("ok", scheduler, f"{tool} found"))
@@ -502,6 +512,28 @@ def doctor(project: Project) -> list[Check]:
                 "v1 leftovers (safe to delete after review): " + ", ".join(leftovers),
             )
         )
+    return checks
+
+
+def _local_checks(project: Project) -> list[Check]:
+    cores = project.config.site.local_cores or local.default_cores()
+    cpus = os.cpu_count() or 1
+    if detect_site() != "standard":
+        return [Check("error", "local", "this is a login node; the local scheduler is refused")]
+    checks = [
+        Check(
+            "warn" if cores > cpus else "ok",
+            "local",
+            f"up to {cores} cores at a time of {cpus} logical CPUs; queue in {local.queue_root()}",
+        )
+    ]
+    try:
+        command = local.wsl_awake_command(local.queue_root())
+    except RunopsError as exc:
+        return [*checks, Check("warn", "local", str(exc))]
+    if command is not None and shutil.which(command[0]) is None:
+        message = f"{command[0]} not found; WSL may stop jobs when its last terminal closes"
+        checks.append(Check("warn", "local", message))
     return checks
 
 

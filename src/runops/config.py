@@ -11,6 +11,7 @@ from runops.util import load_toml, tomllib
 
 CONFIG_FILE = "runops.toml"
 SCHEMA_VERSION = 2
+SCHEDULERS = ("slurm", "pbs", "local")
 RESOLVER_MODES = ("package", "local_executable", "local_source")
 LAUNCHER_KINDS = ("srun", "mpirun", "mpiexec", "none")
 
@@ -21,6 +22,7 @@ _SITE_KEYS = {
     "purge_modules",
     "pbs_group",
     "extra_pbs",
+    "local_cores",
     "modules",
     "stdout",
     "stderr",
@@ -73,6 +75,7 @@ class SiteConfig:
     purge_modules: bool = False
     pbs_group: str = ""
     extra_pbs: list[str] = field(default_factory=list)
+    local_cores: int = 0  # 0: half of the logical CPUs
 
 
 @dataclass
@@ -133,7 +136,7 @@ class ProjectConfig:
         if not name:
             if len(self.launchers) == 1:
                 return next(iter(self.launchers.values()))
-            kind = "mpiexec" if self.site.scheduler == "pbs" else "srun"
+            kind = {"pbs": "mpiexec", "local": "none"}.get(self.site.scheduler, "srun")
             return LauncherConfig(name=kind, kind=kind, command=kind)
         try:
             return self.launchers[name]
@@ -189,6 +192,7 @@ def parse_config(root: Path, data: dict[str, Any]) -> ProjectConfig:
         purge_modules=site_raw.get("purge_modules", False),
         pbs_group=str(site_raw.get("pbs_group", "")),
         extra_pbs=_str_list(site_raw.get("extra_pbs"), "[site].extra_pbs"),
+        local_cores=site_raw.get("local_cores", 0),
         modules=_str_list(site_raw.get("modules"), "[site].modules"),
         stdout=str(site_raw.get("stdout", "")),
         stderr=str(site_raw.get("stderr", "")),
@@ -196,12 +200,18 @@ def parse_config(root: Path, data: dict[str, Any]) -> ProjectConfig:
         setup_commands=_str_list(site_raw.get("setup_commands"), "[site].setup_commands"),
         env={str(k): str(v) for k, v in _table(site_raw, "env").items()},
     )
-    if site.scheduler not in ("slurm", "pbs"):
-        raise UsageError(f"[site].scheduler must be 'slurm' or 'pbs', got {site.scheduler!r}")
+    if site.scheduler not in SCHEDULERS:
+        known = ", ".join(repr(s) for s in SCHEDULERS)
+        raise UsageError(f"[site].scheduler must be one of {known}, got {site.scheduler!r}")
     if not isinstance(site.purge_modules, bool):
         raise UsageError("[site].purge_modules must be a boolean")
-    if site.scheduler == "pbs" and site.resource_style != "standard":
-        raise UsageError("PBS requires [site].resource_style = 'standard'")
+    if site.scheduler != "slurm" and site.resource_style != "standard":
+        who = "PBS" if site.scheduler == "pbs" else "The local scheduler"
+        raise UsageError(f"{who} requires [site].resource_style = 'standard'")
+    if type(site.local_cores) is not int or site.local_cores < 0:
+        raise UsageError(f"[site].local_cores must be a positive integer, got {site.local_cores!r}")
+    if site.scheduler == "local" and (site.stdout or site.stderr):
+        warnings.append("[site]: stdout and stderr are not used by the local scheduler")
     if site.resource_style not in ("standard", "rsc"):
         raise UsageError(
             f"[site].resource_style must be 'standard' or 'rsc', got {site.resource_style!r}"

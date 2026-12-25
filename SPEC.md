@@ -187,10 +187,11 @@ stdout = "stdout.%J.log"
 stderr = "stderr.%J.log"
 extra_sbatch = []
 setup_commands = []
-# scheduler = "slurm"           # "slurm" | "pbs"
+# scheduler = "slurm"           # "slurm" | "pbs" | "local"（§4.2）
 # purge_modules = false
 # pbs_group = ""
 # extra_pbs = []
+# local_cores = 6               # local で同時に使うコア数の上限
 
 [site.env]
 OMP_PROC_BIND = "spread"
@@ -261,6 +262,28 @@ label_max_length = 48             # run 名の自動ラベルの最大文字数�
   参照されない build dir）。
 
 ---
+
+### 4.2 local scheduler
+
+Slurm も PBS も無い Linux の計算機（WSL を含む）で、`[site].scheduler = "local"` にすると runops 自身が job を順に流す。
+`runo init --site local` は `resource_style = "standard"`、既定 launcher `none`、`local_cores`（論理 CPU 数の半分）を書く。
+
+- queue は project ではなくユーザーと計算機に 1 つ（`$RUNOPS_LOCAL_DIR`、無ければ `$XDG_STATE_HOME/runops/local`、
+  既定 `~/.local/state/runops/local`）。`local_cores` は、全 project の実行中の job を合わせたコア数の上限で、投入時に job へ記録する。
+  1 つで上限を超える job は投入を拒否する。
+- 投入順に始める。先頭の job に要るコアが空いていなければ、後ろの小さい job も待つ。依存の待ちは飛ばし、
+  満たせなくなった job は取り消す。
+- 常駐 server は無い。`submit` が runner（`python -m runops.local`）を起動し、queue が空になれば終わる。job は runner と別の
+  session で動くので runner が落ちても続き、次の `submit` / `sync` / `cancel` が起動した runner が引き継ぐ。計算機が止まったときに
+  実行中だった job は `LOST`（run は `failed`）、待っていた job は次の `sync` から再開する。
+- job のコア数は `ntasks`（`processes`）× `cpus_per_task`（`cores`、`threads`）。`walltime` を超えた job は `TIMEOUT` にする
+  （計算機の sleep 中は数えない）。停止は job の session 全体への SIGTERM で、30 秒後に SIGKILL。`memory`、`partition`、`qos`、
+  `extra_sbatch` は使わない。`nodes > 1` と `gpus` は拒否する。
+- job.sh は `bash -l` で、投入した shell の環境変数を引き継がない。`OMP_NUM_THREADS` が無ければ `threads` の値にする。
+- job id は `YYYYMMDD-HHMMSS-NNN`。attempt に `host` を残し、別の計算機の `sync` と `tidy` は、その run の状態を変えない。
+  KUDPC と GRAND のログインノードでは投入を拒否する（clone した project の計算をログインノードで始めないため）。
+- WSL は、開いている session が無くなると、中で動く process があっても distribution を止める。runner は隠れた `wsl.exe` を 1 つ起動し、
+  終わるまで session を開いたままにする。できなければ `runner.log` に残し、job は続ける。
 
 ## 5. case.toml
 
@@ -342,7 +365,7 @@ ntasks = 800
 
 v1 の `status/` directory は廃止する。状態は manifest のみが持つ。
 PBS の `qsub` は run の `work/` から実行し、job script は run の root に移動する。
-PBS の既定ログ名は `work/stdout.<job_id>.log` と `work/stderr.<job_id>.log`。
+PBS と local の既定ログ名は `work/stdout.<job_id>.log` と `work/stderr.<job_id>.log`。
 `site.stdout` / `site.stderr` を設定した stream には PBS の `-o` / `-e` を使う。
 
 ### 6.2 manifest.toml
@@ -443,8 +466,8 @@ text = "初期 sheath が形成されるまで 2e4 step かかった"
 
 規則:
 
-- `[job].scheduler` は `slurm` または `pbs`。PBS は `last_pbs_state` と attempt の
-  `pbs_state` に PBS の状態を保持する。各 attempt に投入先 scheduler を記録する。
+- `[job].scheduler` は `slurm`、`pbs`、`local` のどれか。PBS は `last_pbs_state` と attempt の
+  `pbs_state` に PBS の状態を保持する（local は `last_local_state` と `local_state`）。各 attempt に投入先 scheduler を記録する。
 - `manifest.toml` は runops だけが書く。ユーザーと agent は直接編集しない
   （`notes.md` は自由に編集してよい）。
 - v1 の `[intent]`、`[curation]`、`[storage].tier/form/retention_class`、
@@ -568,7 +591,7 @@ Organize（`pin`、`archive`、`mv`、`restore`、`delete`、`tidy`）、Project
 
 | command | 効果 |
 |---|---|
-| `runo init [SIM...] [--site kudpc\|grand\|standard] [--no-install] [--no-git] [-y]` | `runops.toml`、`cases/`、`runs/`、`LOG.md`、`AGENTS.md`、`.venv` を作る。git repository の外なら `git init`（branch `main`）して、作ったものを最初の commit（`runo init`）にする（`--no-git` で行わない）。SIM（`name` か `name=package-spec`）ごとに、package・実行ファイル名・resolver を simulator の索引（§8.6）から決めて `runops.toml` に書き、adapter package を `.venv` に install し、skill を展開する（§8）。端末から引数なしで実行すると site と simulator を尋ねる。`--site` が無ければ host 名から推定する（KUDPC のログインノードなら `kudpc`） |
+| `runo init [SIM...] [--site kudpc\|grand\|local\|standard] [--no-install] [--no-git] [-y]` | `runops.toml`、`cases/`、`runs/`、`LOG.md`、`AGENTS.md`、`.venv` を作る。git repository の外なら `git init`（branch `main`）して、作ったものを最初の commit（`runo init`）にする（`--no-git` で行わない）。SIM（`name` か `name=package-spec`）ごとに、package・実行ファイル名・resolver を simulator の索引（§8.6）から決めて `runops.toml` に書き、adapter package を `.venv` に install し、skill を展開する（§8）。端末から引数なしで実行すると site と simulator を尋ねる。`--site` が無ければ host 名から推定する（KUDPC のログインノードなら `kudpc`） |
 | `runo doctor [--json]` | `runops.toml` の妥当性、adapter の import 可否、`.venv` に無い package（§4）、executable の存在、scheduler コマンドの有無、skill の鮮度を検査 |
 | `runo update [--skills-only] [-y]` | adapter package を upgrade し、skill を再展開する |
 | `runo build SIM [--force]` | `local_source` simulator を `.runops/build/` に build する（§4.1） |
@@ -1002,6 +1025,7 @@ src/runops/
   jobgen.py
   slurm.py            # sbatch / scancel / squeue / sacct（runner 注入）
   pbs.py              # qsub / qdel / qstat（runner 注入）
+  local.py            # 1 台の計算機の job queue（§4.2）
   harness.py          # AGENTS.md / CLAUDE.md 生成
   skills/             # runops 自身の 4 skill（package data）
 ```
@@ -1045,6 +1069,7 @@ src/runops/
 1. `runo init generic -y` した project で `case new` → `new --why x` → `submit`（mock sbatch）→
    `sync`（mock squeue が COMPLETED）→ `list` が 1 件表示し `status = completed` になる。
    PBS でも `qsub`・`qstat -xf`・`qdel` を mock し、依存指定、状態同期、adapter の失敗判定を確認する。
+   local は短い process を実際に動かし、コア数の上限、依存、停止、runner の交代、計算機の再起動を確認する。
 2. `new --scratch` した run は `list` 既定で表示されず、`expires_at` を過ぎると
    `tidy` が `expired-scratch` として挙げ、`tidy --apply` で消える。`pinned = true` なら消えない。
 3. run directory を `runs/` 配下の別の場所に `mv` しても `runo status RUN_ID` が見つける。
@@ -1113,6 +1138,7 @@ v2 の文書は次の 4 ファイルだけにする。
 | migrate の可逆性 | 削除せず `.runops/v1-backup/<stamp>/` と `manifest.v1.toml` に退避 | 実 project の v1 資料を失わない |
 | 依頼と操作範囲、観察方針 | AGENTS.md block と `runops-check-status` に記載 | runhand の work policy から取り込み |
 | GRAND / PBS Professional | `[site].scheduler` で選択し、既存の投入・同期・取消 command を使う | 0.11 の GRAND 実機検証を v2 の run 台帳と package adapter で再現するため |
+| local scheduler（2026-12-25） | `[site].scheduler = "local"` で runops 自身が 1 台の計算機の job を順に流す（§4.2）。常駐 server と新しい command は足さない | 手元の PC で 1 コアの run を何本も流したい。1 台のための Slurm は、`sacct` に database（slurmdbd）まで要る。queue は scheduler の代わりで、run の正本は manifest のまま |
 | scheduler 問い合わせの一括化 | `sync` / `tidy` は `squeue --jobs=` と `sacct --jobs=` を各 1 回 | run ごとの問い合わせは active run 数に比例して scheduler を叩く。agent は sync を繰り返すので回数を run 数から切り離す |
 | job 側の完了証拠 | job.sh が `submit/exit.<job_id>` を書き、`sync` は sacct より先にこれを見る | sacct の保持期間や会計の欠落で completed run が `failed` に倒れていた（row の products、Sumatra の status tag に相当） |
 | submit 時の executable hash | attempt ごとに `exe_hash` を記録し、作成時と違えば warning | `runo update` 後の retry が作成時の hash のまま別 binary で走っていた |

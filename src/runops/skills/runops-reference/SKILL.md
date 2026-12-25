@@ -19,7 +19,7 @@ description: Full runops (runo) command reference, project layout and manifest f
 | `runo retry RUN [--submit] [-y]` | failed/cancelled -> created |
 | `runo context [--json]` | project summary: all active runs with progress, recent runs, group analysis topics |
 | `runo status [RUN...] [--brief] [--json]` | show manifest state (from the run ledger) |
-| `runo sync [RUN...] [--json]` | update state from squeue/sacct or PBS qstat |
+| `runo sync [RUN...] [--json]` | update state from squeue/sacct, PBS qstat or the local queue |
 | `runo log RUN [--err] [-n N] [-f]` | latest job stdout/stderr |
 | `runo list [PATH] [--all] [--since 30d] [--case C] [--sweep L] [--status S] [--tag T] [--scratch] [--archived] [--brief] [--json]` | runs (`--brief`: no params/why/notes) |
 | `runo note RUN [TEXT] [--by WHO]` | append / show notes |
@@ -36,7 +36,7 @@ Setup, packages and builds; `runops-maintain` has the procedures.
 
 | command | effect |
 |---|---|
-| `runo init [SIM...] [--site kudpc\|grand\|standard] [--no-install] [--no-git] [-y]` | create runops.toml, cases/, runs/, LOG.md, notes/, AGENTS.md, skills; package and executable come from the simulator index (github.com/Nkzono99/runops-index; `RUNOPS_INDEX` overrides); install simulator packages; outside a git repository, `git init` and a first commit. Site defaults to a guess from the host name; asks interactively only in a terminal without arguments |
+| `runo init [SIM...] [--site kudpc\|grand\|local\|standard] [--no-install] [--no-git] [-y]` | create runops.toml, cases/, runs/, LOG.md, notes/, AGENTS.md, skills; package and executable come from the simulator index (github.com/Nkzono99/runops-index; `RUNOPS_INDEX` overrides); install simulator packages; outside a git repository, `git init` and a first commit. Site defaults to a guess from the host name; asks interactively only in a terminal without arguments |
 | `runo doctor [--json]` | check config, adapters, packages missing from .venv, executables, scheduler tools, skill freshness |
 | `runo update [--skills-only] [-y]` | upgrade simulator packages and redeploy skills / AGENTS.md block |
 | `runo build SIM [--force]` | build a local_source simulator into .runops/build/<sim>-<commit>-<hash> |
@@ -55,6 +55,6 @@ Group analysis lives in `runs/<group>/_analysis/<topic>/`; project analysis in
 
 `[run]` id, label, status, why, scratch, expires_at, pinned, tags, superseded_by, `[[notes]]`;
 `[origin]` case, sweep, parent_run, continued and continue_extra (`--continue`); `[simulator]` executable and provenance;
-`[job]` resources, scheduler, job_id, last_slurm_state or last_pbs_state, pending_reason, `[[job.attempts]]` (job_id, exit_code, elapsed, cancel_reason, dependency, progress); `[params]` final values;
+`[job]` resources, scheduler, job_id, last_slurm_state (or last_pbs_state, last_local_state), pending_reason, `[[job.attempts]]` (job_id, exit_code, elapsed, cancel_reason, dependency, progress); `[params]` final values;
 `[variation].changed_keys`, `job_changed_keys`. Status: created -> submitted -> running ->
 completed | failed | cancelled; terminal runs can be archived.

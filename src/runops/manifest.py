@@ -280,8 +280,13 @@ class Manifest:
             "walltime_used": round(used / limit, 3) if limit and used is not None else None,
             "slurm_state": str(self.job.get("last_slurm_state", "")),
             **(
-                {"scheduler": "pbs", "pbs_state": str(self.job.get("last_pbs_state", ""))}
-                if self.scheduler == "pbs"
+                {
+                    "scheduler": self.scheduler,
+                    f"{self.scheduler}_state": str(
+                        self.job.get(f"last_{self.scheduler}_state", "")
+                    ),
+                }
+                if self.scheduler != "slurm"
                 else {}
             ),
         }
